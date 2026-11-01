@@ -103,6 +103,8 @@ def main():
     parser.add_argument("--output", default=project_path("data/source_metadata.draft.json"))
     parser.add_argument("--course", default="", help="Course or institution for the 'journal' field")
     parser.add_argument("--default-author", default="", help="Used when no author is detected")
+    parser.add_argument("--fresh", action="store_true",
+                        help="re-draft every uncatalogued file, discarding edits in the existing draft file")
     args = parser.parse_args()
 
     raw_dir = Path(args.raw_dir)
@@ -121,19 +123,31 @@ def main():
             files.append(path)
             names[fn] = names.get(fn, 0) + 1
 
+    output = Path(args.output)
+    existing = {}
+    if output.exists() and not args.fresh:
+        existing = json.loads(output.read_text(encoding="utf-8"))
     drafts = {}
+    added = 0
     for path in files:
         rel = path.relative_to(raw_dir).as_posix()
         if rel in catalog or path.name in catalog:
             continue
         # Filenames must be unique to be usable as catalog keys; otherwise use the relative path.
         key = path.name if names[path.name] == 1 else rel
-        drafts[key] = draft_entry(path, rel, args.course, args.default_author)
+        if key in existing:
+            drafts[key] = existing[key]  # keep reviewer edits
+        else:
+            drafts[key] = draft_entry(path, rel, args.course, args.default_author)
+            added += 1
 
-    Path(args.output).write_text(json.dumps(drafts, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp = output.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(drafts, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, output)
     missing_year = sum(1 for d in drafts.values() if not d["publication_year"])
     missing_author = sum(1 for d in drafts.values() if not d["author"])
-    print(f"Catalogued already: {len(files) - len(drafts)}  |  drafted: {len(drafts)}  ->  {args.output}")
+    print(f"Catalogued already: {len(files) - len(drafts)}  |  drafts: {len(drafts)} "
+          f"({added} new, {len(drafts) - added} kept)  ->  {output}")
     print(f"Drafts missing a year: {missing_year}; missing an author: {missing_author}")
     print("Review each draft, set source_tier, remove _needs_review/_detected, "
           "then move it into the catalog.")

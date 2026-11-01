@@ -57,3 +57,4 @@ data/cache/
 
 # Local settings (may contain VET_ADMIN_TOKEN)
 .env
+data/jobs/

@@ -152,13 +152,14 @@ def validate_record(doc: dict, filename: str) -> dict:
     return stored
 
 
-def list_staging_files(status_filter: Optional[str] = None) -> list[dict]:
+def list_staging_files(status_filter: Optional[str] = None, staging_dir: Optional[str] = None) -> list[dict]:
     """List all staging files with their metadata."""
-    if not os.path.exists(STAGING_DIR):
+    staging_dir = staging_dir or STAGING_DIR
+    if not os.path.exists(staging_dir):
         return []
 
     files = []
-    for fp in sorted(glob.glob(os.path.join(STAGING_DIR, "*.json"))):
+    for fp in sorted(glob.glob(os.path.join(staging_dir, "*.json"))):
         basename = os.path.basename(fp)
         if basename in _LOG_FILES:
             continue
