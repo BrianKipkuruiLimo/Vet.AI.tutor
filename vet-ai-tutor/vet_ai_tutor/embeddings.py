@@ -103,10 +103,12 @@ def load_embeddings(
 
     HFEmbeddings: Any = None
     try:
-        from langchain_huggingface import HuggingFaceEmbeddings as HFEmbeddings
+        from langchain_huggingface import HuggingFaceEmbeddings
+        HFEmbeddings = HuggingFaceEmbeddings
     except ImportError:
         try:
-            from langchain_community.embeddings import HuggingFaceEmbeddings as HFEmbeddings
+            from langchain_community.embeddings import HuggingFaceEmbeddings as CommunityHFEmbeddings
+            HFEmbeddings = CommunityHFEmbeddings
         except ImportError:
             pass
     if HFEmbeddings is None:

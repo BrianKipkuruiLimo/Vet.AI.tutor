@@ -12,7 +12,7 @@ permission issues.
 $ErrorActionPreference = 'Stop'
 
 $venvPath = Join-Path -Path (Get-Location) -ChildPath '.venv'
-$python = Join-Path -Path $venvPath -ChildPath 'Scripts\python.exee'
+$python = Join-Path -Path $venvPath -ChildPath 'Scripts\python.exe'
 
 if (-Not (Test-Path $venvPath)) {
     Write-Host "Creating virtual environment at $venvPath"
@@ -30,7 +30,7 @@ if (-Not (Test-Path 'requirements.txt')) {
 }
 
 Write-Host "Installing project requirements into venv (this may take several minutes)..."
-& $python -m pip install -r requirements.txt
+& $python -m pip install --require-hashes -r requirements.txt
 
 Write-Host "Setup complete. To activate the venv in PowerShell run:`n  .\.venv\Scripts\Activate.ps1"
 Write-Host "Then run: ollama pull qwen3:1.7b; ollama pull nomic-embed-text; python -m vet_ai_tutor.api"

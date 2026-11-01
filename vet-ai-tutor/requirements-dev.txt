@@ -1,5 +1,0 @@
-# Development tools (CI installs this file)
--r requirements.txt
-ruff>=0.17.0
-mypy>=1.13.0
-pre-commit>=4.0.0
