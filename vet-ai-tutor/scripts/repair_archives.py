@@ -64,21 +64,21 @@ def repair_zip_file(abs_path):
                     print("  -> repaired archive still has bad member:", bad)
                     try:
                         os.remove(tmp_path)
-                    except:
+                    except OSError:
                         pass
                     return False, f"still_bad:{bad}"
         except Exception as e:
             print("  -> validation failed:", e)
             try:
                 os.remove(tmp_path)
-            except:
+            except OSError:
                 pass
             return False, f"validation_failed:{e!r}"
     except Exception as e:
         print("  -> error while building repaired archive:", e)
         try:
             os.remove(tmp_path)
-        except:
+        except OSError:
             pass
         return False, f"build_error:{e!r}"
 
@@ -87,7 +87,7 @@ def main():
     if not os.path.exists(REPORT):
         print('Report not found:', REPORT)
         return 2
-    with open(REPORT, 'r', encoding='utf-8') as f:
+    with open(REPORT, encoding='utf-8') as f:
         rep = json.load(f)
 
     targets = []

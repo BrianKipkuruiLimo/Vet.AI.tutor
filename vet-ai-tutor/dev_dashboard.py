@@ -18,7 +18,6 @@ import os
 import sys
 import json
 import glob
-import shutil
 import hashlib
 import streamlit as st
 from datetime import datetime, timezone
@@ -109,7 +108,7 @@ def get_staging_files() -> list[dict]:
         if basename in ("harvest_log.json", "ingest_log.json"):
             continue
         try:
-            with open(fp, "r", encoding="utf-8") as f:
+            with open(fp, encoding="utf-8") as f:
                 doc = json.load(f)
             if not isinstance(doc, dict):
                 continue
@@ -146,7 +145,7 @@ def get_log(path: str) -> list:
     if not os.path.exists(path):
         return []
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return []
@@ -156,7 +155,7 @@ def load_whitelist() -> dict:
     """Load whitelist for display."""
     if not os.path.exists(WHITELIST_PATH):
         return {}
-    with open(WHITELIST_PATH, "r", encoding="utf-8") as f:
+    with open(WHITELIST_PATH, encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -351,7 +350,7 @@ with tab_staging:
                     st.markdown(f"**Species:** {f['species']}")
                     st.markdown(f"**Category:** {f['category']}")
                     st.markdown(f"**Source:** {f['source_url'][:80]}...")
-                    with open(f["path"], "r", encoding="utf-8") as fh:
+                    with open(f["path"], encoding="utf-8") as fh:
                         full_doc = json.load(fh)
                     for label, key in (("Title", "source_title"), ("Author", "author"),
                                        ("Journal / publisher", "journal"), ("Year", "publication_year")):
@@ -371,7 +370,7 @@ with tab_staging:
 
                     if f["status"] == "pending_review":
                         if st.button("✅ Approve", key=f"approve_{i}"):
-                            with open(f["path"], "r", encoding="utf-8") as fh:
+                            with open(f["path"], encoding="utf-8") as fh:
                                 doc = json.load(fh)
                             missing = [key for key in ("source_title", "author", "journal", "publication_year", "source_url")
                                        if not str(doc.get(key, "")).strip()]
@@ -394,7 +393,7 @@ with tab_staging:
 
                 # Show extracted data preview
                 try:
-                    with open(f["path"], "r", encoding="utf-8") as fh:
+                    with open(f["path"], encoding="utf-8") as fh:
                         full_doc = json.load(fh)
                     extracted = full_doc.get("extracted_data", {})
                     preview_topics = {k: v for k, v in extracted.items()
@@ -547,7 +546,7 @@ with tab_logs:
     if db_exists:
         # Show size
         total_size = 0
-        for dirpath, dirnames, filenames in os.walk(VECTOR_PATH):
+        for dirpath, _dirnames, filenames in os.walk(VECTOR_PATH):
             for fn in filenames:
                 total_size += os.path.getsize(os.path.join(dirpath, fn))
         st.markdown(f"- **Database size:** {total_size / (1024*1024):.1f} MB")
