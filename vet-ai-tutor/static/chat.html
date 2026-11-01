@@ -441,7 +441,7 @@
         <div class="welcome" id="welcomeScreen">
             <span class="welcome-icon">🐄</span>
             <h2>Welcome to Vet AI Tutor</h2>
-            <p>Ask any veterinary question — powered by your local knowledge base with 18,000+ document chunks.</p>
+            <p>Ask any veterinary question — answers come only from your reviewed local knowledge base, with sources.</p>
             <div class="welcome-suggestions">
                 <button class="suggestion-chip" onclick="askQuestion(this.textContent)">What is milk fever in cattle?</button>
                 <button class="suggestion-chip" onclick="askQuestion(this.textContent)">How is mastitis diagnosed?</button>
@@ -478,6 +478,30 @@
 
         let isStreaming = false;
 
+        // One conversation per browser tab, so users on a shared server don't
+        // see each other's history.
+        const SESSION_ID = (() => {
+            try {
+                let id = sessionStorage.getItem('vetSessionId');
+                if (!id) {
+                    id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2);
+                    sessionStorage.setItem('vetSessionId', id);
+                }
+                return id;
+            } catch {
+                return 'tab-' + Date.now().toString(36);
+            }
+        })();
+
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
         // Auto-resize textarea
         questionInput.addEventListener('input', () => {
             questionInput.style.height = 'auto';
@@ -505,10 +529,12 @@
                 const data = await res.json();
                 if (data.vectorstore_loaded) {
                     statusDot.className = 'status-dot connected';
-                    statusText.textContent = `Connected · ${data.model} · vectorstore loaded`;
+                    statusText.textContent = `Connected · ${data.model} · ${data.doc_count} chunks`;
                 } else {
                     statusDot.className = 'status-dot loading';
-                    statusText.textContent = 'API running but vectorstore not loaded';
+                    statusText.textContent = data.warning
+                        ? `Not ready: ${data.warning}`
+                        : 'API running but vectorstore not loaded';
                 }
             } catch {
                 statusDot.className = 'status-dot';
@@ -542,7 +568,7 @@
                 const res = await fetch(`${API_BASE}/ask_stream`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ question, remember: true }),
+                    body: JSON.stringify({ question, remember: true, session_id: SESSION_ID }),
                 });
 
                 if (!res.ok) {
@@ -550,21 +576,43 @@
                     throw new Error(err.detail || 'Server error');
                 }
 
+                // Parse Server-Sent Events: blocks separated by a blank line,
+                // each with "event: <name>" and "data: <json>" lines.
                 const reader = res.body.getReader();
                 const decoder = new TextDecoder();
+                let buffer = '';
                 let fullText = '';
+                let sources = [];
+
+                const handleEvent = (block) => {
+                    let event = 'message';
+                    let data = '';
+                    for (const line of block.split('\n')) {
+                        if (line.startsWith('event:')) event = line.slice(6).trim();
+                        else if (line.startsWith('data:')) data += line.slice(5).trim();
+                    }
+                    if (!data) return;
+                    const payload = JSON.parse(data);
+                    if (event === 'sources') sources = payload;
+                    else if (event === 'token') {
+                        fullText += payload;
+                        updateBotMessage(botMsg, fullText);
+                    } else if (event === 'error') throw new Error(payload.detail);
+                };
 
                 while (true) {
                     const { done, value } = await reader.read();
                     if (done) break;
-                    fullText += decoder.decode(value, { stream: true });
-                    updateBotMessage(botMsg, fullText);
+                    buffer += decoder.decode(value, { stream: true });
+                    let sep;
+                    while ((sep = buffer.indexOf('\n\n')) !== -1) {
+                        handleEvent(buffer.slice(0, sep));
+                        buffer = buffer.slice(sep + 2);
+                    }
                 }
+                if (buffer.trim()) handleEvent(buffer);
 
-                // Fetch sources for the last response
-                fetchSources(question, botMsg);
-
-                // Fetch follow-ups
+                renderSources(sources, botMsg);
                 fetchFollowups(question, fullText, botMsg);
 
             } catch (err) {
@@ -576,46 +624,44 @@
             }
         }
 
-        async function fetchSources(question, botMsgEl) {
+        function safeUrl(url) {
             try {
-                const res = await fetch(`${API_BASE}/ask`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ question, remember: false }),
-                });
-                if (!res.ok) return;
-                const data = await res.json();
-                if (data.sources && data.sources.length > 0) {
-                    const contentEl = botMsgEl.querySelector('.message-content');
-                    const sourcesHtml = `
-                        <div class="sources-toggle" onclick="this.nextElementSibling.classList.toggle('open')">
-                            📚 ${data.sources.length} source(s) ▾
-                        </div>
-                        <div class="sources-list">
-                            ${data.sources.map(s => {
-                                let tierBadge = '';
-                                if (s.source_tier === 'tier_1') tierBadge = '<span style="color:#4ade80;font-size:0.7rem;">● Tier 1</span>';
-                                else if (s.source_tier === 'tier_2') tierBadge = '<span style="color:#f59e0b;font-size:0.7rem;">● Tier 2</span>';
-                                else if (s.source_tier === 'tier_3') tierBadge = '<span style="color:#ef4444;font-size:0.7rem;">● Tier 3</span>';
+                const parsed = new URL(url);
+                return parsed.protocol === 'https:' ? parsed.href : '';
+            } catch {
+                return '';
+            }
+        }
 
-                                let meta = '';
-                                if (s.species) meta += `<span style="color:var(--text-muted);font-size:0.72rem;"> · ${s.species}</span>`;
-                                if (s.topic) meta += `<span style="color:var(--text-muted);font-size:0.72rem;"> · ${s.topic}</span>`;
-                                const citation = [s.author, s.journal, s.publication_year, s.page ? `p. ${s.page}` : '', s.slide ? `slide ${s.slide}` : ''].filter(Boolean).join(' · ');
-                                if (citation) meta += `<span style="color:var(--text-muted);font-size:0.72rem;"> · ${citation}</span>`;
+        function renderSources(sources, botMsgEl) {
+            if (!sources || sources.length === 0) return;
+            const contentEl = botMsgEl.querySelector('.message-content');
+            const items = sources.map((s, i) => {
+                let tierBadge = '';
+                if (s.source_tier === 'tier_1') tierBadge = '<span style="color:#4ade80;font-size:0.7rem;">● Tier 1</span>';
+                else if (s.source_tier === 'tier_2') tierBadge = '<span style="color:#f59e0b;font-size:0.7rem;">● Tier 2</span>';
 
-                                let link = s.source;
-                                if (s.source_url && s.source_url.startsWith('http')) {
-                                    link = `<a href="${s.source_url}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;">${s.source}</a>`;
-                                }
+                let meta = '';
+                if (s.species) meta += `<span style="color:var(--text-muted);font-size:0.72rem;"> · ${escapeHtml(s.species)}</span>`;
+                if (s.topic) meta += `<span style="color:var(--text-muted);font-size:0.72rem;"> · ${escapeHtml(s.topic)}</span>`;
+                const citation = [s.author, s.journal, s.publication_year,
+                                  s.page !== '' && s.page != null ? `p. ${s.page}` : '',
+                                  s.slide ? `slide ${s.slide}` : ''].filter(Boolean).join(' · ');
+                if (citation) meta += `<span style="color:var(--text-muted);font-size:0.72rem;"> · ${escapeHtml(citation)}</span>`;
 
-                                return `<div class="source-item">📄 ${link}${s.chunk != null ? ` #${s.chunk}` : ''} ${tierBadge}${meta}</div>`;
-                            }).join('')}
-                        </div>
-                    `;
-                    contentEl.insertAdjacentHTML('beforeend', sourcesHtml);
-                }
-            } catch {}
+                const label = escapeHtml(s.source_title || s.source);
+                const href = safeUrl(s.source_url);
+                const link = href
+                    ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">${label}</a>`
+                    : label;
+                return `<div class="source-item"><strong>[S${i + 1}]</strong> 📄 ${link} ${tierBadge}${meta}</div>`;
+            }).join('');
+            contentEl.insertAdjacentHTML('beforeend', `
+                <div class="sources-toggle" onclick="this.nextElementSibling.classList.toggle('open')">
+                    📚 ${sources.length} source(s) ▾
+                </div>
+                <div class="sources-list">${items}</div>
+            `);
         }
 
         async function fetchFollowups(question, answer, botMsgEl) {
@@ -629,14 +675,16 @@
                 const data = await res.json();
                 if (data.followups && data.followups.length > 0) {
                     const contentEl = botMsgEl.querySelector('.message-content');
-                    const followHtml = `
-                        <div class="followups">
-                            ${data.followups.map(f =>
-                                `<button class="followup-btn" onclick="askQuestion('${f.replace(/'/g, "\\'")}')">${f}</button>`
-                            ).join('')}
-                        </div>
-                    `;
-                    contentEl.insertAdjacentHTML('beforeend', followHtml);
+                    const wrapper = document.createElement('div');
+                    wrapper.className = 'followups';
+                    for (const f of data.followups) {
+                        const btn = document.createElement('button');
+                        btn.className = 'followup-btn';
+                        btn.textContent = f;
+                        btn.addEventListener('click', () => askQuestion(f));
+                        wrapper.appendChild(btn);
+                    }
+                    contentEl.appendChild(wrapper);
                 }
             } catch {}
         }
@@ -685,7 +733,11 @@
                 welcomeScreen.style.display = '';
             }
             try {
-                await fetch(`${API_BASE}/reset`, { method: 'POST' });
+                await fetch(`${API_BASE}/reset`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ session_id: SESSION_ID }),
+                });
             } catch {}
         }
 

@@ -1,5 +1,7 @@
-import streamlit as st
 import logging
+import uuid
+
+import streamlit as st
 
 logging.basicConfig(level=logging.INFO)
 
@@ -17,27 +19,15 @@ st.caption("Runs fully offline using Ollama + your local knowledge base")
 @st.cache_resource
 def load_tutor():
     try:
-        from langchain_ollama import OllamaLLM
         from vet_ai_tutor.core import Tutor
-        from vet_ai_tutor.llm_adapter import OllamaAdapter
-        from vet_ai_tutor.config import VECTOR_PATH, LLM_MODEL, OLLAMA_KEEP_ALIVE
+        from vet_ai_tutor.llm_adapter import build_llm
+        from vet_ai_tutor.config import VECTOR_PATH
 
         with st.spinner("Loading AI Tutor…"):
-            base_llm = OllamaLLM(
-                model=LLM_MODEL,
-                num_predict=256,       # ~150 words — good speed/quality balance on CPU
-                timeout=300,
-                keep_alive=OLLAMA_KEEP_ALIVE,
-                num_ctx=4096,          # must fit 5 chunks × 600 chars + prompt
-            )
-            adapter = OllamaAdapter(base_llm)
-            tutor = Tutor(llm=adapter, vector_path=VECTOR_PATH)
-
-        # Pre-warm: load model into Ollama memory so first real query is fast
-        try:
-            base_llm.invoke("Hi")
-        except Exception:
-            pass
+            llm = build_llm()  # same model/context settings as the API
+            tutor = Tutor(llm=llm, vector_path=VECTOR_PATH)
+            # Load the model into Ollama memory so the first real query is fast
+            llm.warm_up()
 
         return tutor, None
     except Exception as e:
@@ -57,7 +47,13 @@ if tutor.db is None:
     st.info("Build it first: `python scripts/rebuild_vectorstore.py`")
     st.stop()
 
+if tutor.index_warning:
+    st.warning(tutor.index_warning)
+
 # maintain chat history in Streamlit session state
+if "session_id" not in st.session_state:
+    # The tutor is shared across browser sessions; keep their histories apart.
+    st.session_state["session_id"] = uuid.uuid4().hex
 if "chat_history" not in st.session_state:
     st.session_state["chat_history"] = []
 if "followups" not in st.session_state:
@@ -75,7 +71,7 @@ with col2:
     if st.button("🔄 Reset"):
         st.session_state["chat_history"] = []
         st.session_state["followups"] = []
-        tutor.reset_history()
+        tutor.reset_history(st.session_state["session_id"])
         st.rerun()
 
 # -----------------------------
@@ -105,7 +101,7 @@ if question:
             placeholder = st.empty()
             full_response = ""
             docs = []
-            for token, token_docs in tutor.ask_stream(question):
+            for token, token_docs in tutor.ask_stream(question, session_id=st.session_state["session_id"]):
                 full_response += token
                 docs = token_docs
                 placeholder.markdown(full_response + "▌")
@@ -140,7 +136,7 @@ else:
 if st.session_state.get("followups"):
     st.markdown("**💡 You might also ask:**")
     cols = st.columns(len(st.session_state["followups"]))
-    for i, (col, fu) in enumerate(zip(cols, st.session_state["followups"])):
+    for i, (col, fu) in enumerate(zip(cols, st.session_state["followups"], strict=True)):
         with col:
             if st.button(fu, key=f"followup_{i}", use_container_width=True):
                 st.session_state["pending_question"] = fu

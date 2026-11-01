@@ -1,90 +1,97 @@
 """FastAPI production API for Vet AI Tutor.
 
 Exposes the Tutor's RAG pipeline over HTTP with:
-- Request ID tracking for observability
-- Structured error responses
-- Request timing middleware
+- Per-session conversation history (clients send a `session_id`)
+- Server-Sent Events streaming that also delivers sources
+- Request ID tracking and timing headers
+- One error envelope: {"error", "detail", "request_id"}
+- Per-client rate limiting on question endpoints
 - Static file serving for the chat UI
-- Health endpoint with system diagnostics
 
 Run with:
-    uvicorn vet_ai_tutor.api:app --host 0.0.0.0 --port 8000 --reload
+    python -m vet_ai_tutor.api
 """
 
+import json
 import logging
+import os
+import re
 import secrets
 import tempfile
+import threading
 import time
 import uuid
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from typing import List, Optional
+from typing import Any, List, Optional
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Header, Depends
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from vet_ai_tutor.config import (
-    VECTOR_PATH, LLM_MODEL, RETRIEVER_K, API_HOST, API_PORT,
-    API_CORS_ORIGINS, VECTOR_BACKEND, EMBEDDING_MODEL, EMBEDDING_BACKEND,
-    STAGING_DIR,
-    ADMIN_TOKEN,
-    OFFLINE_ONLY,
+    ADMIN_TOKEN, API_CORS_ORIGINS, API_HOST, API_PORT, EMBEDDING_BACKEND,
+    EMBEDDING_MODEL, LLM_MODEL, MAX_QUESTION_CHARS, RATE_LIMIT_PER_MINUTE,
+    RETRIEVER_K, STAGING_DIR, VECTOR_BACKEND, VECTOR_PATH, project_path,
 )
 
 logger = logging.getLogger(__name__)
 
+SESSION_ID_PATTERN = r"^[A-Za-z0-9_-]{8,64}$"
+
 # ---------------------------------------------------------------------------
-# Global tutor instance (initialized at startup)
+# Tutor lifecycle
 # ---------------------------------------------------------------------------
-_tutor = None
-_start_time = None
+_state: dict[str, Any] = {"tutor": None, "start_time": None, "init_error": None}
+_init_lock = threading.Lock()
 
 
 def _init_tutor():
-    """Initialize the Tutor with Ollama LLM and vectorstore."""
-    global _tutor, _start_time
-    from langchain_ollama import OllamaLLM  # pyrefly: ignore [missing-import]
+    """Initialize the Tutor with the configured Ollama LLM and vectorstore."""
     from vet_ai_tutor.core import Tutor
-    from vet_ai_tutor.llm_adapter import OllamaAdapter
+    from vet_ai_tutor.llm_adapter import build_llm
 
-    base_llm = OllamaLLM(
-        model=LLM_MODEL,
-        num_predict=200,       # ~120 words max — keeps generation under 15s on CPU
-        timeout=120,
-        keep_alive="30m",
-        num_ctx=1024,          # tight context window — halves KV cache RAM
-    )
-    adapter = OllamaAdapter(base_llm)
-    _tutor = Tutor(llm=adapter, vector_path=VECTOR_PATH)
-
-    # Pre-warm the model in Ollama memory
-    try:
-        base_llm.invoke("Hi")
-    except Exception:
-        pass
-
-    if _tutor.db is None:
-        raise RuntimeError(
-            "Vectorstore not loaded. Run `python scripts/rebuild_vectorstore.py` first."
+    with _init_lock:
+        llm = build_llm()
+        tutor = Tutor(llm=llm, vector_path=VECTOR_PATH)
+        llm.warm_up()
+        if tutor.db is None:
+            raise RuntimeError(
+                "Vectorstore not loaded. Run `python scripts/rebuild_vectorstore.py` first."
+            )
+        _state.update(tutor=tutor, start_time=time.time(), init_error=None)
+        logger.info(
+            "Tutor initialized: model=%s, backend=%s, docs=%d",
+            LLM_MODEL, tutor.backend, tutor.doc_count,
         )
-
-    _start_time = time.time()
-    logger.info(
-        "Tutor initialized: model=%s, backend=%s, docs=%d",
-        LLM_MODEL, _tutor.backend, _tutor.doc_count,
-    )
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Startup/shutdown lifecycle for the FastAPI app."""
+    """Start in degraded mode instead of crashing, so /health can explain why."""
     logger.info("Starting Vet AI Tutor API...")
-    _init_tutor()
-    logger.info("Vet AI Tutor API ready.")
+    try:
+        await run_in_threadpool(_init_tutor)
+        logger.info("Vet AI Tutor API ready.")
+    except Exception as e:
+        _state["init_error"] = str(e)
+        logger.exception("Tutor failed to initialize; serving in degraded mode.")
     yield
     logger.info("Shutting down Vet AI Tutor API.")
+
+
+def get_tutor():
+    """Dependency: the ready Tutor, or 503 if it is not loaded."""
+    tutor = _state["tutor"]
+    if tutor is None or tutor.db is None:
+        detail = _state["init_error"] or "Tutor not initialized."
+        raise HTTPException(status_code=503, detail=detail)
+    return tutor
 
 
 # ---------------------------------------------------------------------------
@@ -93,67 +100,109 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Vet AI Tutor API",
     description=(
-        "Production REST API for the Veterinary AI Tutor. "
-        "Uses hybrid BM25 + vector search with optional cross-encoder re-ranking, "
-        "LRU query caching, and streaming LLM inference via Ollama."
+        "REST API for the Veterinary AI Tutor. Uses hybrid BM25 + vector search "
+        "fused with Reciprocal Rank Fusion, LRU query caching, and streaming "
+        "LLM inference via a local Ollama model."
     ),
-    version="2.0.0",
+    version="2.1.0",
     lifespan=lifespan,
 )
 
-# CORS — configurable via VET_CORS_ORIGINS env var
 _origins = [o.strip() for o in API_CORS_ORIGINS.split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    # Credentials with a wildcard origin would let any site act for the user.
+    allow_credentials="*" not in _origins,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "X-Admin-Token"],
 )
 
 
 # ---------------------------------------------------------------------------
-# Middleware: request ID + timing + structured error handling
+# Error envelope
 # ---------------------------------------------------------------------------
+def _error(request: Request, status: int, error: str, detail, headers=None) -> JSONResponse:
+    return JSONResponse(
+        status_code=status,
+        content={"error": error, "detail": detail,
+                 "request_id": getattr(request.state, "request_id", None)},
+        headers=headers,
+    )
+
+
+_ERROR_CODES = {400: "bad_request", 401: "unauthorized", 404: "not_found",
+                413: "payload_too_large", 429: "rate_limited", 503: "unavailable"}
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    code = _ERROR_CODES.get(exc.status_code, "http_error")
+    return _error(request, exc.status_code, code, exc.detail, getattr(exc, "headers", None))
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    detail = "; ".join(
+        f"{'.'.join(str(p) for p in err['loc'][1:]) or 'body'}: {err['msg']}" for err in exc.errors()
+    )
+    return _error(request, 422, "validation_error", detail)
+
+
+# ---------------------------------------------------------------------------
+# Middleware: rate limit + request ID + timing
+# ---------------------------------------------------------------------------
+_RATE_LIMITED_PATHS = {"/ask", "/ask_stream", "/followups"}
+_request_log: dict = defaultdict(deque)
+_rate_lock = threading.Lock()
+
+
+def _rate_limited(client: str) -> bool:
+    if RATE_LIMIT_PER_MINUTE <= 0:
+        return False
+    now = time.monotonic()
+    with _rate_lock:
+        window = _request_log[client]
+        while window and now - window[0] > 60:
+            window.popleft()
+        if len(window) >= RATE_LIMIT_PER_MINUTE:
+            return True
+        window.append(now)
+        return False
+
+
 @app.middleware("http")
 async def request_middleware(request: Request, call_next):
-    """Add request ID, measure timing, and catch unhandled exceptions."""
+    """Add request ID, enforce the rate limit, measure timing, catch errors."""
     request_id = str(uuid.uuid4())[:8]
     request.state.request_id = request_id
     t0 = time.time()
 
+    if request.url.path in _RATE_LIMITED_PATHS and request.method == "POST":
+        client = request.client.host if request.client else "unknown"
+        if _rate_limited(client):
+            return _error(request, 429, "rate_limited",
+                          f"Limit is {RATE_LIMIT_PER_MINUTE} questions per minute.",
+                          {"Retry-After": "60", "X-Request-ID": request_id})
+
     try:
         response = await call_next(request)
-        elapsed = time.time() - t0
-        response.headers["X-Request-ID"] = request_id
-        response.headers["X-Response-Time"] = f"{elapsed:.3f}s"
-
-        # Log non-static requests
-        if not request.url.path.startswith("/static"):
-            logger.info(
-                "[%s] %s %s → %d (%.2fs)",
-                request_id, request.method, request.url.path,
-                response.status_code, elapsed,
-            )
-        return response
-    except Exception as e:
-        elapsed = time.time() - t0
-        logger.exception("[%s] Unhandled error on %s: %s", request_id, request.url.path, e)
-        return JSONResponse(
-            status_code=500,
-            content={
-                "error": "internal_server_error",
-                "detail": str(e),
-                "request_id": request_id,
-            },
-            headers={"X-Request-ID": request_id, "X-Response-Time": f"{elapsed:.3f}s"},
-        )
+    except Exception:
+        logger.exception("[%s] Unhandled error on %s", request_id, request.url.path)
+        response = _error(request, 500, "internal_server_error",
+                          "Unexpected server error; see the server log.")
+    elapsed = time.time() - t0
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Response-Time"] = f"{elapsed:.3f}s"
+    if not request.url.path.startswith("/static"):
+        logger.info("[%s] %s %s → %d (%.2fs)", request_id, request.method,
+                    request.url.path, response.status_code, elapsed)
+    return response
 
 
 # ---------------------------------------------------------------------------
 # Static files & root
 # ---------------------------------------------------------------------------
-import os
 _static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
 if os.path.isdir(_static_dir):
     app.mount("/static", StaticFiles(directory=_static_dir), name="static")
@@ -165,17 +214,20 @@ async def root():
     chat_path = os.path.join(_static_dir, "chat.html")
     if os.path.exists(chat_path):
         return FileResponse(chat_path)
-    from fastapi.responses import RedirectResponse
     return RedirectResponse(url="/docs")
+
 
 # ---------------------------------------------------------------------------
 # Request / Response schemas
 # ---------------------------------------------------------------------------
 
 class AskRequest(BaseModel):
-    question: str = Field(..., min_length=1, description="The veterinary question to ask.")
+    question: str = Field(..., min_length=1, max_length=MAX_QUESTION_CHARS,
+                          description="The veterinary question to ask.")
     k: Optional[int] = Field(None, ge=1, le=20, description="Number of documents to retrieve.")
     remember: bool = Field(True, description="Whether to store this exchange in conversation history.")
+    session_id: str = Field("default", pattern=SESSION_ID_PATTERN,
+                            description="Conversation ID; each browser tab should use its own.")
 
 
 class Citation(BaseModel):
@@ -187,6 +239,7 @@ class AskResponse(BaseModel):
     answer: str
     sources: List[dict] = Field(default_factory=list, description="Retrieved source documents.")
     citations: List[Citation] = Field(default_factory=list)
+    session_id: str
 
 
 class HistoryEntry(BaseModel):
@@ -199,9 +252,13 @@ class HistoryResponse(BaseModel):
     count: int
 
 
+class ResetRequest(BaseModel):
+    session_id: str = Field("default", pattern=SESSION_ID_PATTERN)
+
+
 class FollowupRequest(BaseModel):
-    question: str
-    answer: str
+    question: str = Field(..., max_length=MAX_QUESTION_CHARS)
+    answer: str = Field(..., max_length=4000)
     num: int = Field(3, ge=1, le=5)
 
 
@@ -215,11 +272,36 @@ class HealthResponse(BaseModel):
     embedding_model: str
     embedding_backend: str
     vector_backend: str
-    vector_path: str
     vectorstore_loaded: bool
     doc_count: int
     cache_stats: dict
+    active_sessions: int = 0
     uptime_seconds: Optional[float] = None
+    warning: Optional[str] = None
+
+
+def _source_entry(d) -> dict:
+    meta = getattr(d, "metadata", {}) or {}
+    return {
+        "source": meta.get("source", meta.get("source_file", "unknown")),
+        "chunk": meta.get("chunk", meta.get("chunk_index")),
+        "species": meta.get("species", ""),
+        "topic": meta.get("topic", ""),
+        "source_tier": meta.get("source_tier", ""),
+        "source_url": meta.get("source_url", ""),
+        "source_title": meta.get("source_title", ""),
+        "author": meta.get("author", ""),
+        "journal": meta.get("journal", ""),
+        "publication_year": meta.get("publication_year", ""),
+        "page": meta.get("page", ""),
+        "slide": meta.get("slide", ""),
+        "content_preview": (getattr(d, "page_content", "") or "")[:200],
+    }
+
+
+def _citations(docs) -> List[Citation]:
+    return [Citation(id=f"[S{i}]", target=s["source"] if s["chunk"] is None else f"{s['source']}#{s['chunk']}")
+            for i, s in enumerate((_source_entry(d) for d in docs), start=1)]
 
 
 # ---------------------------------------------------------------------------
@@ -229,129 +311,111 @@ class HealthResponse(BaseModel):
 @app.get("/health", response_model=HealthResponse, tags=["system"])
 async def health():
     """Health check — reports system status, doc count, cache stats, and uptime."""
-    uptime = time.time() - _start_time if _start_time else None
+    tutor = _state["tutor"]
+    loaded = tutor is not None and tutor.db is not None
+    start = _state["start_time"]
     return HealthResponse(
-        status="ok" if _tutor and _tutor.db else "degraded",
+        status="ok" if loaded else "degraded",
         model=LLM_MODEL,
         embedding_model=EMBEDDING_MODEL,
         embedding_backend=EMBEDDING_BACKEND,
         vector_backend=VECTOR_BACKEND,
-        vector_path=VECTOR_PATH,
-        vectorstore_loaded=_tutor is not None and _tutor.db is not None,
-        doc_count=_tutor.doc_count if _tutor else 0,
-        cache_stats=_tutor.cache_stats if _tutor else {},
-        uptime_seconds=round(uptime, 1) if uptime else None,
+        vectorstore_loaded=loaded,
+        doc_count=tutor.doc_count if tutor else 0,
+        cache_stats=tutor.cache_stats if tutor else {},
+        active_sessions=tutor.session_count if tutor else 0,
+        uptime_seconds=round(time.time() - start, 1) if start else None,
+        warning=_state["init_error"] or (tutor.index_warning if tutor else None),
     )
 
 
+# Question endpoints are plain `def`: FastAPI runs them in a worker thread, so
+# a slow CPU generation does not block the event loop for other clients.
 @app.post("/ask", response_model=AskResponse, tags=["tutor"])
-async def ask(req: AskRequest):
+def ask(req: AskRequest, tutor=Depends(get_tutor)):
     """Ask a veterinary question and receive a complete answer with sources."""
-    if _tutor is None or _tutor.db is None:
-        raise HTTPException(status_code=503, detail="Tutor not initialized.")
+    answer, docs = tutor.ask(
+        question=req.question, k=req.k or RETRIEVER_K,
+        remember=req.remember, session_id=req.session_id,
+    )
+    return AskResponse(answer=answer, sources=[_source_entry(d) for d in docs],
+                       citations=_citations(docs), session_id=req.session_id)
 
-    try:
-        answer, docs = _tutor.ask(
-            question=req.question,
-            k=req.k or RETRIEVER_K,
-            remember=req.remember,
-        )
-    except Exception as e:
-        logger.exception("Error during ask: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
 
-    sources = []
-    for d in docs:
-        meta = getattr(d, "metadata", {}) or {}
-        sources.append({
-            "source": meta.get("source", meta.get("source_file", "unknown")),
-            "chunk": meta.get("chunk", meta.get("chunk_index")),
-            "species": meta.get("species", ""),
-            "topic": meta.get("topic", ""),
-            "source_tier": meta.get("source_tier", ""),
-            "source_url": meta.get("source_url", ""),
-            "source_title": meta.get("source_title", ""),
-            "author": meta.get("author", ""),
-            "journal": meta.get("journal", ""),
-            "publication_year": meta.get("publication_year", ""),
-            "page": meta.get("page", ""),
-            "slide": meta.get("slide", ""),
-            "content_preview": (getattr(d, "page_content", "") or "")[:200],
-        })
-
-    return AskResponse(answer=answer, sources=sources)
+def _sse(event: str, data) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 @app.post("/ask_stream", tags=["tutor"])
-async def ask_stream(req: AskRequest):
-    """Ask a veterinary question and receive a streamed answer (SSE-style)."""
-    if _tutor is None or _tutor.db is None:
-        raise HTTPException(status_code=503, detail="Tutor not initialized.")
+def ask_stream(req: AskRequest, tutor=Depends(get_tutor)):
+    """Stream an answer as Server-Sent Events.
 
+    Events: `sources` (list, sent once before the answer), `token` (string),
+    `error` ({"detail"}), and `done` ({}).
+    """
     def _generate():
+        sent_sources = False
         try:
-            for token, docs in _tutor.ask_stream(
-                question=req.question,
-                k=req.k or RETRIEVER_K,
-                remember=req.remember,
+            for token, docs in tutor.ask_stream(
+                question=req.question, k=req.k or RETRIEVER_K,
+                remember=req.remember, session_id=req.session_id,
             ):
-                yield token
-        except Exception as e:
-            logger.exception("Streaming error: %s", e)
-            yield f"\n\n[Error: {e}]"
+                if not sent_sources:
+                    yield _sse("sources", [_source_entry(d) for d in docs])
+                    sent_sources = True
+                yield _sse("token", token)
+        except Exception:
+            logger.exception("Streaming error")
+            yield _sse("error", {"detail": "The tutor failed while answering; see the server log."})
+        yield _sse("done", {})
 
-    return StreamingResponse(_generate(), media_type="text/plain")
+    return StreamingResponse(_generate(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.get("/history", response_model=HistoryResponse, tags=["session"])
-async def get_history():
-    """Retrieve the current conversation history."""
-    if _tutor is None:
-        raise HTTPException(status_code=503, detail="Tutor not initialized.")
-
-    history = _tutor.get_history()
-    entries = [HistoryEntry(role=role, content=content) for role, content in history]
+def get_history(session_id: str = "default", tutor=Depends(get_tutor)):
+    """Retrieve one session's conversation history."""
+    if not _valid_session(session_id):
+        raise HTTPException(status_code=400, detail="Invalid session_id.")
+    entries = [HistoryEntry(role=role, content=content)
+               for role, content in tutor.get_history(session_id)]
     return HistoryResponse(history=entries, count=len(entries))
 
 
 @app.post("/reset", tags=["session"])
-async def reset():
-    """Reset the conversation history and query cache."""
-    if _tutor is None:
-        raise HTTPException(status_code=503, detail="Tutor not initialized.")
-
-    _tutor.reset_history()
-    return {"status": "ok", "message": "Conversation history and cache cleared."}
+def reset(req: Optional[ResetRequest] = None, tutor=Depends(get_tutor)):
+    """Clear one session's conversation history."""
+    session_id = req.session_id if req else "default"
+    tutor.reset_history(session_id)
+    return {"status": "ok", "message": "Conversation history cleared.", "session_id": session_id}
 
 
 @app.post("/followups", response_model=FollowupResponse, tags=["tutor"])
-async def followups(req: FollowupRequest):
+def followups(req: FollowupRequest, tutor=Depends(get_tutor)):
     """Generate suggested follow-up questions based on a Q&A pair."""
-    if _tutor is None:
-        raise HTTPException(status_code=503, detail="Tutor not initialized.")
-
     try:
-        suggestions = _tutor.suggest_followups(req.question, req.answer, num=req.num)
-    except Exception as e:
-        logger.exception("Error generating follow-ups: %s", e)
+        suggestions = tutor.suggest_followups(req.question, req.answer, num=req.num)
+    except Exception:
+        logger.exception("Error generating follow-ups")
         suggestions = []
-
     return FollowupResponse(followups=suggestions)
+
+
+def _valid_session(session_id: str) -> bool:
+    return re.fullmatch(SESSION_ID_PATTERN, session_id) is not None
 
 
 # ---------------------------------------------------------------------------
 # Developer-only endpoints (ingestion pipeline management)
 # ---------------------------------------------------------------------------
 
-def _project_path(path: str) -> str:
-    return path if os.path.isabs(path) else os.path.join(os.path.dirname(os.path.dirname(__file__)), path)
-
-
 async def require_admin(x_admin_token: str | None = Header(default=None)):
     if not ADMIN_TOKEN:
         raise HTTPException(status_code=503, detail="Developer updates are disabled; configure VET_ADMIN_TOKEN.")
     if not x_admin_token or not secrets.compare_digest(x_admin_token, ADMIN_TOKEN):
         raise HTTPException(status_code=401, detail="A valid developer token is required.")
+
 
 class StagingFile(BaseModel):
     filename: str
@@ -368,26 +432,28 @@ class StagingListResponse(BaseModel):
     total: int
 
 
-@app.get("/dev/staging", response_model=StagingListResponse, tags=["developer"])
-async def list_staging(_auth=Depends(require_admin)):
-    """List all files in the staging area (developer-only)."""
+_STAGING_LOGS = ("harvest_log.json", "ingest_log.json", "ingested_hashes.json")
+
+
+def _staging_records() -> List[str]:
     import glob
-
-    staging_path = _project_path(STAGING_DIR)
+    staging_path = project_path(STAGING_DIR)
     if not os.path.exists(staging_path):
-        return StagingListResponse(files=[], total=0)
+        return []
+    return [fp for fp in sorted(glob.glob(os.path.join(staging_path, "*.json")))
+            if os.path.basename(fp) not in _STAGING_LOGS]
 
+
+@app.get("/dev/staging", response_model=StagingListResponse, tags=["developer"])
+def list_staging(_auth=Depends(require_admin)):
+    """List all files in the staging area (developer-only)."""
     files = []
-    for fp in sorted(glob.glob(os.path.join(staging_path, "*.json"))):
-        basename = os.path.basename(fp)
-        if basename in ("harvest_log.json", "ingest_log.json"):
-            continue
+    for fp in _staging_records():
         try:
-            import json as json_mod
-            with open(fp, "r", encoding="utf-8") as f:
-                doc = json_mod.load(f)
+            with open(fp, encoding="utf-8") as f:
+                doc = json.load(f)
             files.append(StagingFile(
-                filename=basename,
+                filename=os.path.basename(fp),
                 species=doc.get("species", "?"),
                 category=doc.get("category", "?"),
                 source_url=doc.get("source_url", "?"),
@@ -397,28 +463,19 @@ async def list_staging(_auth=Depends(require_admin)):
             ))
         except Exception:
             continue
-
     return StagingListResponse(files=files, total=len(files))
 
 
 @app.get("/dev/health", tags=["developer"])
-async def dev_health(_auth=Depends(require_admin)):
+def dev_health(_auth=Depends(require_admin)):
     """Extended health check with ingestion pipeline status."""
-    import glob
-
-    staging_path = _project_path(STAGING_DIR)
-    staging_count = 0
-    if os.path.exists(staging_path):
-        staging_count = len([
-            f for f in glob.glob(os.path.join(staging_path, "*.json"))
-            if os.path.basename(f) not in ("harvest_log.json", "ingest_log.json")
-        ])
-
+    tutor = _state["tutor"]
     return {
-        "status": "ok" if _tutor and _tutor.db else "degraded",
+        "status": "ok" if tutor and tutor.db else "degraded",
         "model": LLM_MODEL,
-        "doc_count": _tutor.doc_count if _tutor else 0,
-        "staging_files": staging_count,
+        "doc_count": tutor.doc_count if tutor else 0,
+        "staging_files": len(_staging_records()),
+        "index_warning": tutor.index_warning if tutor else None,
         "pipeline": {
             "harvester": "scripts/harvester.py",
             "document_ingestor": "scripts/ingest_documents.py",
@@ -429,10 +486,36 @@ async def dev_health(_auth=Depends(require_admin)):
     }
 
 
+@app.post("/dev/cache/clear", tags=["developer"], dependencies=[Depends(require_admin)])
+def clear_cache(tutor=Depends(get_tutor)):
+    """Drop all cached answers (e.g. after changing prompts)."""
+    tutor.clear_cache()
+    return {"status": "ok"}
+
+
+def _restore_backup(backup: str) -> None:
+    """Put the pre-update index back after the new one failed to load."""
+    import shutil
+    target = os.path.abspath(VECTOR_PATH)
+    rollback_stage = tempfile.mkdtemp(prefix=".vet-rollback-", dir=os.path.dirname(target))
+    shutil.rmtree(rollback_stage)
+    shutil.copytree(backup, rollback_stage)
+    failed_index = target + ".failed-update"
+    if os.path.exists(failed_index):
+        shutil.rmtree(failed_index)
+    if os.path.exists(target):
+        os.replace(target, failed_index)
+    os.replace(rollback_stage, target)
+    shutil.rmtree(failed_index, ignore_errors=True)
+
+
 @app.post("/knowledge/update", tags=["developer"], dependencies=[Depends(require_admin)])
 async def update_knowledge(patch: UploadFile = File(...)):
-    """Validate and atomically apply a developer-supplied knowledge patch."""
+    """Verify, validate and atomically apply a signed knowledge patch."""
+    from scripts.apply_data_patch import apply_patch
+
     limit = int(os.environ.get("VET_MAX_PATCH_UPLOAD_BYTES", str(8 * 1024**3)))
+    temp_path = None
     applied = None
     try:
         with tempfile.NamedTemporaryFile(prefix="vet-patch-", suffix=".zip", delete=False) as temp:
@@ -443,37 +526,22 @@ async def update_knowledge(patch: UploadFile = File(...)):
                 if size > limit:
                     raise HTTPException(status_code=413, detail="Patch exceeds upload size limit.")
                 temp.write(block)
-        from scripts.apply_data_patch import apply_patch
-        result = apply_patch(temp_path)
-        applied = result
-        _init_tutor()
-        return {"status": "ok", "version": result["version"], "message": "Knowledge base updated."}
+        applied = await run_in_threadpool(apply_patch, temp_path)
+        await run_in_threadpool(_init_tutor)
+        return {"status": "ok", "version": applied["version"], "message": "Knowledge base updated."}
     except HTTPException:
         raise
     except Exception as exc:
         if applied and applied.get("backup_path"):
             try:
-                import shutil
-                import tempfile as tempfile_mod
-                target = os.path.abspath(VECTOR_PATH)
-                backup = applied["backup_path"]
-                rollback_stage = tempfile_mod.mkdtemp(prefix=".vet-rollback-", dir=os.path.dirname(target))
-                shutil.rmtree(rollback_stage)
-                shutil.copytree(backup, rollback_stage)
-                failed_index = target + ".failed-update"
-                if os.path.exists(failed_index):
-                    shutil.rmtree(failed_index)
-                if os.path.exists(target):
-                    os.replace(target, failed_index)
-                os.replace(rollback_stage, target)
-                shutil.rmtree(failed_index, ignore_errors=True)
-                _init_tutor()
+                await run_in_threadpool(_restore_backup, applied["backup_path"])
+                await run_in_threadpool(_init_tutor)
             except Exception:
                 logger.exception("Could not restore the previous index after failed reload")
         logger.exception("Knowledge patch failed")
-        raise HTTPException(status_code=400, detail=f"Patch rejected: {exc}")
+        raise HTTPException(status_code=400, detail=f"Patch rejected: {exc}") from exc
     finally:
-        if "temp_path" in locals() and os.path.exists(temp_path):
+        if temp_path and os.path.exists(temp_path):
             os.unlink(temp_path)
 
 
@@ -491,5 +559,5 @@ if __name__ == "__main__":
         "vet_ai_tutor.api:app",
         host=API_HOST,
         port=API_PORT,
-        reload=True,
+        reload=os.environ.get("VET_API_RELOAD", "0") == "1",
     )
