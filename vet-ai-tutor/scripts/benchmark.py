@@ -162,7 +162,19 @@ def grade_answer(expected: str, actual: str, embeddings=None) -> dict:
 # ---------------------------------------------------------------------------
 # 5. Main benchmark
 # ---------------------------------------------------------------------------
-def main():
+def parse_args(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(description="Benchmark answer quality and speed.")
+    parser.add_argument("--qa", default=os.path.join("data", "eval", "qa_pairs.json"))
+    parser.add_argument("--limit", type=int, help="only the first N questions (quick check)")
+    parser.add_argument("--ragas", action="store_true",
+                        help="also score with RAGAS using a local judge model (slow; needs `uv sync --group eval`)")
+    parser.add_argument("--judge-model", default="qwen3:4b", help="Ollama model used as the RAGAS judge")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
     print("=" * 70)
     print("  🐄 VET AI TUTOR — FULL PIPELINE BENCHMARK")
     print("=" * 70)
@@ -203,21 +215,25 @@ def main():
     embeddings = tutor.embeddings
 
     # ── Load Q&A pairs ──
-    qa_path = os.path.join("data", "eval", "qa_pairs.json")
+    qa_path = args.qa
     if not os.path.exists(qa_path):
         print(f"❌ Q&A file not found: {qa_path}")
         sys.exit(1)
 
     with open(qa_path, encoding="utf-8") as f:
-        qa_pairs = json.load(f)
+        qa_pairs = json.load(f)[: args.limit]
 
     total = len(qa_pairs)
     print(f"\n📝 Running {total} questions through the full RAG pipeline...")
     print("   (Each question → retrieve → generate → grade)")
     print("-" * 70)
 
+    from vet_ai_tutor.answer_checks import check_answer, summarize_checks
+
     # ── Run evaluation ──
     results = []
+    checks = []
+    ragas_rows = []
     times = []
     correct = 0
     partial = 0
@@ -242,6 +258,11 @@ def main():
 
         # Grade
         grade = grade_answer(expected, answer, embeddings)
+        passages = [getattr(d, "page_content", "") for d in docs]
+        check = check_answer(question, answer, expected, passages)
+        checks.append(check)
+        ragas_rows.append({"user_input": question, "response": answer,
+                           "retrieved_contexts": passages, "reference": expected})
 
         # Count
         if grade["status"] == "CORRECT":
@@ -257,6 +278,17 @@ def main():
         print(f"   {icon} {grade['status']}  score={grade['combined_score']:.2f}  "
               f"kw_f1={grade['keyword_f1']:.2f}  sem={grade['semantic_sim']:.2f}  "
               f"time={elapsed:.1f}s  sources={len(docs)}")
+        flags = []
+        if check["not_found"]:
+            flags.append("declined")
+        elif not check["has_citation"]:
+            flags.append("no citation")
+        if check["invalid_citations"]:
+            flags.append(f"invalid citations {check['invalid_citations']}")
+        if check["grounding"] is not None and check["grounding"] < 0.6:
+            flags.append(f"low grounding {check['grounding']:.2f} {check['unsupported_terms'][:5]}")
+        if flags:
+            print(f"   ⚠️  {'; '.join(flags)}")
 
         result = {
             "id": qid,
@@ -266,6 +298,7 @@ def main():
             "num_sources": len(docs),
             "time_seconds": round(elapsed, 2),
             **grade,
+            "checks": check,
         }
         results.append(result)
 
@@ -286,6 +319,10 @@ def main():
     avg_combined = sum(r["combined_score"] for r in results) / len(results) if results else 0
     avg_semantic = sum(r["semantic_sim"] for r in results) / len(results) if results else 0
     avg_kw = sum(r["keyword_f1"] for r in results) / len(results) if results else 0
+    check_summary = summarize_checks(checks)
+
+    def pct(value):
+        return "n/a" if value is None else f"{value:.0%}"
 
     print(f"""
   Accuracy:
@@ -297,6 +334,13 @@ def main():
     Combined:      {avg_combined:.3f}
     Semantic Sim:  {avg_semantic:.3f}
     Keyword F1:    {avg_kw:.3f}
+
+  Answer checks (no LLM judge):
+    Declined ("not found"): {pct(check_summary['not_found_rate'])}
+    Cited a source:         {pct(check_summary['citation_rate'])} of answered questions
+    Invalid citations:      {check_summary['answers_with_invalid_citations']} answer(s)
+    Key-term recall:        {pct(check_summary['mean_key_term_recall'])}
+    Grounding in sources:   {pct(check_summary['mean_grounding'])}
 
   Timing:
     Total time:    {total_time:.1f}s
@@ -336,14 +380,31 @@ def main():
             "max_time_seconds": round(max_time, 2),
             "init_time_seconds": round(init_time, 1),
         },
+        "answer_checks": check_summary,
         "results": results,
     }
+    if args.ragas:
+        report["ragas"] = run_ragas(ragas_rows, args.judge_model)
 
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2, ensure_ascii=False)
     print(f"  📁 Full report saved: {out_path}")
     print("=" * 70)
+
+
+def run_ragas(rows: list, judge_model: str) -> dict:
+    """Score answers with RAGAS using a local Ollama judge. Slow on CPU; run overnight."""
+    try:
+        from vet_ai_tutor.ragas_eval import evaluate_rows
+    except ImportError as exc:
+        print(f"  RAGAS is not installed ({exc}). Install with: uv sync --group eval")
+        return {"error": "ragas not installed"}
+    print(f"\n🧑‍⚖️ RAGAS with judge {judge_model} on {len(rows)} answers (this is slow on CPU)...")
+    scores = evaluate_rows(rows, judge_model)
+    for name, value in scores["summary"].items():
+        print(f"   {name}: {value:.3f}" if value is not None else f"   {name}: n/a")
+    return scores
 
 
 if __name__ == "__main__":

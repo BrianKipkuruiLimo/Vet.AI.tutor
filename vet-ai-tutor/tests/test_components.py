@@ -145,3 +145,74 @@ def test_draft_metadata_needs_review(tmp_path):
     assert entry["journal"] == "BVM Year 4"
     assert entry["source_url"].startswith("file://raw_notes/")
     json.dumps(entry)  # must be serializable
+
+
+# ---------------------------------------------------------------------------
+# Answer checks
+# ---------------------------------------------------------------------------
+
+def test_answer_checks_citations_and_grounding():
+    from vet_ai_tutor.answer_checks import check_answer
+    passages = ["Milk fever is hypocalcaemia in dairy cows around calving.",
+                "Treat with slow intravenous calcium borogluconate."]
+    good = check_answer("What is milk fever?",
+                        "Milk fever is hypocalcaemia around calving [S1]; treat with calcium borogluconate [S2].",
+                        "Hypocalcaemia around calving.", passages)
+    assert good["has_citation"] and good["cited"] == [1, 2] and not good["invalid_citations"]
+    assert good["grounding"] == 1.0
+    assert good["key_term_recall"] == 1.0  # hypocalcaemia, around, calving all present
+
+    bad = check_answer("What is milk fever?",
+                       "It is caused by Brucella abortus infection [S4].", "Hypocalcaemia.", passages)
+    assert bad["invalid_citations"] == [4]
+    assert bad["grounding"] < 0.5 and "brucella" in bad["unsupported_terms"]
+    assert bad["key_term_recall"] == 0.0
+
+
+def test_answer_checks_not_found_and_summary():
+    from vet_ai_tutor.answer_checks import check_answer, summarize_checks
+    declined = check_answer("q", "Not found in my knowledge base.", "Something specific.", ["passage"])
+    assert declined["not_found"] and declined["grounding"] is None
+    answered = check_answer("q", "Passage text here [S1].", "passage text", ["passage text here"])
+    summary = summarize_checks([declined, answered])
+    assert summary["not_found_rate"] == 0.5
+    assert summary["citation_rate"] == 1.0
+    assert summary["mean_grounding"] == 1.0
+
+
+# ---------------------------------------------------------------------------
+# QA source review tool
+# ---------------------------------------------------------------------------
+
+def test_review_choice_records_source_and_page():
+    review = load_script("review_qa_sources")
+    candidates = [Doc("a", "dairy.pdf", 4), Doc("b", "slides.pptx")]
+    candidates[1].metadata = {"source": "slides.pptx", "slide": 7}
+    item = {"id": "q1", "question": "q", "answer": "a"}
+    assert review.apply_choice(item, "2", candidates)
+    assert item == {"id": "q1", "question": "q", "answer": "a", "source": "slides.pptx",
+                    "slide": 7, "source_reviewed": True}
+    assert review.apply_choice(item, "1", candidates)  # re-pick replaces slide with page
+    assert item["source"] == "dairy.pdf" and item["page"] == 4 and "slide" not in item
+    assert not review.apply_choice({}, "9", candidates)
+    manual = {}
+    assert review.apply_choice(manual, "m", candidates, "Pharmacology notes.pdf#12")
+    assert manual["source"] == "Pharmacology notes.pdf" and manual["page"] == 12
+    missed = {}
+    assert review.apply_choice(missed, "n", candidates) and missed["retrieval_missed"]
+
+
+def test_review_session_saves_progress(tmp_path, monkeypatch):
+    review = load_script("review_qa_sources")
+    path = tmp_path / "qa.json"
+    items = [{"id": "q1", "question": "Q1", "answer": "A1"},
+             {"id": "q2", "question": "Q2", "answer": "A2", "source": "x.pdf"},
+             {"id": "q3", "question": "Q3", "answer": "A3"}]
+    review.save_items(path, items)
+    answers = iter(["1", "q"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
+    done = review.review(items, lambda q, n: [Doc("text", "notes.pdf", 2)], path, 3, review_all=False)
+    saved = json.loads(path.read_text())
+    assert done == 1
+    assert saved[0]["source"] == "notes.pdf" and saved[0]["page"] == 2
+    assert "source" not in saved[2]  # quit before q3; q2 already had a source
