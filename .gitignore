@@ -34,3 +34,6 @@ Thumbs.db
 # Distribution / packaging
 *.tar.gz
 *.whl
+
+# Personal AI chat logs
+all_conversations.txt

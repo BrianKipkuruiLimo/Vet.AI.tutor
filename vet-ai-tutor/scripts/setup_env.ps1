@@ -33,4 +33,4 @@ Write-Host "Installing project requirements into venv (this may take several min
 & $python -m pip install -r requirements.txt
 
 Write-Host "Setup complete. To activate the venv in PowerShell run:`n  .\.venv\Scripts\Activate.ps1"
-Write-Host "Then you can run: python scripts/smoke_check.py or streamlit run vet_ai_tutor_app.py"
+Write-Host "Then run: ollama pull qwen3:1.7b; ollama pull nomic-embed-text; python -m vet_ai_tutor.api"

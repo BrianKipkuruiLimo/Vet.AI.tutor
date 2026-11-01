@@ -48,3 +48,8 @@ data/raw_notes/
 data/staging/
 data/patches/
 data/backups/
+
+# Developer working files
+data/source_metadata.draft.json
+data/update_log.json
+archive/
