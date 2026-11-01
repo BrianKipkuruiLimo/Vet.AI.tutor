@@ -37,7 +37,7 @@ def get_system_specs():
     try:
         with open("/proc/cpuinfo") as f:
             cpuinfo = f.read()
-        model_names = [l.split(":")[1].strip() for l in cpuinfo.split("\n") if "model name" in l]
+        model_names = [line.split(":")[1].strip() for line in cpuinfo.split("\n") if "model name" in line]
         if model_names:
             specs["cpu_model"] = model_names[0]
             specs["cpu_cores"] = len(model_names)
@@ -186,12 +186,10 @@ def main():
     print("🔧 Initializing Tutor...")
     init_start = time.time()
 
-    from langchain_ollama import OllamaLLM
     from vet_ai_tutor.core import Tutor
-    from vet_ai_tutor.llm_adapter import OllamaAdapter
+    from vet_ai_tutor.llm_adapter import build_llm
 
-    base_llm = OllamaLLM(model=LLM_MODEL, num_predict=256, num_ctx=4096, timeout=300, keep_alive="30m")
-    adapter = OllamaAdapter(base_llm)
+    adapter = build_llm()  # same settings as the app
     tutor = Tutor(llm=adapter, vector_path=VECTOR_PATH)
 
     init_time = time.time() - init_start
@@ -210,12 +208,12 @@ def main():
         print(f"❌ Q&A file not found: {qa_path}")
         sys.exit(1)
 
-    with open(qa_path, "r", encoding="utf-8") as f:
+    with open(qa_path, encoding="utf-8") as f:
         qa_pairs = json.load(f)
 
     total = len(qa_pairs)
     print(f"\n📝 Running {total} questions through the full RAG pipeline...")
-    print(f"   (Each question → retrieve → generate → grade)")
+    print("   (Each question → retrieve → generate → grade)")
     print("-" * 70)
 
     # ── Run evaluation ──

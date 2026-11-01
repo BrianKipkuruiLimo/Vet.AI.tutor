@@ -23,7 +23,7 @@ Usage:
 
 Prerequisites:
     1. Ollama running (unless --raw):  ollama serve
-    2. LLM model (unless --raw):       ollama pull llama3.2:3b
+    2. LLM model (unless --raw):       ollama pull qwen3:1.7b
 """
 
 import os
@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from vet_ai_tutor.config import SKIP_EXTENSIONS, SUPPORTED_EXTENSIONS
+from vet_ai_tutor.config import LLM_MODEL, SKIP_EXTENSIONS, SUPPORTED_EXTENSIONS
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -160,7 +160,7 @@ def _load_pptx(filepath: str, filename: str) -> list[dict]:
 
 def _load_txt(filepath: str, filename: str) -> list[dict]:
     """Load plain text file."""
-    with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+    with open(filepath, encoding="utf-8", errors="replace") as f:
         text = f.read().strip()
     if len(text) < 20:
         return []
@@ -187,7 +187,7 @@ def _load_spreadsheet(filepath: str, filename: str) -> list[dict]:
     sections = []
     # Fill NA to prevent empty strings or nan showing up
     df = df.fillna("")
-    
+
     # Process each row into a text summary
     for i, row in df.iterrows():
         row_dict = row.to_dict()
@@ -279,10 +279,10 @@ TEXT:
 JSON OUTPUT:"""
 
 
-def structure_with_llm(text: str, llm_model: str = "llama3.2:3b") -> dict | None:
+def structure_with_llm(text: str, llm_model: str = LLM_MODEL) -> dict | None:
     """Use Ollama LLM to extract structured data from document text."""
     try:
-        from langchain_ollama import OllamaLLM
+        from vet_ai_tutor.llm_adapter import build_llm
     except ImportError:
         return None
 
@@ -292,7 +292,7 @@ def structure_with_llm(text: str, llm_model: str = "llama3.2:3b") -> dict | None
 
     prompt = STRUCTURE_PROMPT.format(text=text)
     try:
-        llm = OllamaLLM(model=llm_model, num_predict=2048, timeout=120, num_ctx=8192)
+        llm = build_llm(llm_model, num_predict=2048, num_ctx=8192, temperature=0.1)
         response = llm.invoke(prompt)
     except Exception as e:
         logger.error("LLM structuring failed: %s", e)
@@ -369,7 +369,7 @@ def process_document(
     source_tier: str = "tier_1",
     use_llm: bool = True,
     is_book: bool = False,
-    llm_model: str = "llama3.2:3b",
+    llm_model: str = LLM_MODEL,
     source_title: str = "",
     author: str = "",
     journal: str = "",
@@ -379,7 +379,7 @@ def process_document(
     logger.info("Processing: %s", filepath)
 
     if os.path.splitext(filepath.lower())[1] == ".json":
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(filepath, encoding="utf-8") as f:
             payload = json.load(f)
         if not isinstance(payload, dict):
             raise ValueError("Curated JSON input must be an object")
@@ -477,7 +477,7 @@ def main():
     parser.add_argument("--year", dest="publication_year", default="", help="Publication year, required before approval.")
     parser.add_argument("--raw", action="store_true", help="Skip LLM structuring (faster, raw text only).")
     parser.add_argument("--book", action="store_true", help="Treat document as a book (chapter detection).")
-    parser.add_argument("--llm-model", type=str, default="llama3.2:3b", help="Ollama model for structuring.")
+    parser.add_argument("--llm-model", type=str, default=LLM_MODEL, help="Ollama model for structuring.")
     args = parser.parse_args()
 
     if not args.file and not args.folder:
@@ -506,7 +506,7 @@ def main():
     print(f"\n{'='*50}")
     print(f"Document processing complete: {total_staged} staging files created.")
     print(f"Staged files: {os.path.abspath(STAGING_DIR)}")
-    print(f"Next: Review and ingest with: python scripts/ingest_staged.py --review")
+    print("Next: Review and ingest with: python scripts/ingest_staged.py --review")
     print(f"{'='*50}")
 
 

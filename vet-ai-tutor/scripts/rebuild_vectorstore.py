@@ -56,7 +56,7 @@ try:
     from langchain_text_splitters import RecursiveCharacterTextSplitter
 except Exception as e:
     print("Required packages missing:", e)
-    raise SystemExit(1)
+    raise SystemExit(1) from e
 
 
 def _load_pptx(path: str):
@@ -129,36 +129,19 @@ if VectorStore is None:
         print("Using FAISS backend.")
     except ImportError:
         print("Neither ChromaDB nor FAISS is installed; aborting.")
-        raise SystemExit(1)
+        raise SystemExit(1) from None
 
 # ---------------------------------------------------------------------------
 # Load embeddings — Ollama first, HuggingFace fallback
 # ---------------------------------------------------------------------------
-embeddings = None
+from vet_ai_tutor.embeddings import embedding_profile, load_embeddings, write_index_info
 
-if EMBEDDING_BACKEND == "ollama":
-    try:
-        from langchain_ollama import OllamaEmbeddings
-        embeddings = OllamaEmbeddings(model=EMBEDDING_MODEL)
-        # Smoke test
-        embeddings.embed_query("test")
-        print(f"Using OllamaEmbeddings: {EMBEDDING_MODEL}")
-    except Exception as e:
-        print(f"OllamaEmbeddings failed: {e}")
-        print("Make sure Ollama is running and you have pulled the model:")
-        print(f"  ollama pull {EMBEDDING_MODEL}")
-        embeddings = None
-
+embeddings = load_embeddings()
 if embeddings is None:
-    print("Falling back to HuggingFace embeddings (requires sentence-transformers)...")
-    try:
-        from langchain_huggingface import HuggingFaceEmbeddings
-        hf_model = EMBEDDING_MODEL if EMBEDDING_BACKEND == "huggingface" else "sentence-transformers/all-MiniLM-L6-v2"
-        embeddings = HuggingFaceEmbeddings(model_name=hf_model)
-        print(f"Using HuggingFaceEmbeddings: {hf_model}")
-    except Exception as e:
-        print(f"HuggingFace embeddings also failed: {e}")
-        raise SystemExit(1)
+    print("No embedding backend available. Make sure Ollama is running and you have pulled the model:")
+    print(f"  ollama pull {EMBEDDING_MODEL}")
+    raise SystemExit(1)
+print(f"Embedding profile: {embedding_profile()}")
 
 # ---------------------------------------------------------------------------
 # Gather and load documents
@@ -169,10 +152,10 @@ skipped = []
 catalog_path = SOURCE_CATALOG_PATH if os.path.isabs(SOURCE_CATALOG_PATH) else os.path.join(os.getcwd(), SOURCE_CATALOG_PATH)
 if not os.path.isfile(catalog_path):
     raise SystemExit(f"Required provenance catalog missing: {catalog_path}. Create it and review every source before rebuilding.")
-with open(catalog_path, "r", encoding="utf-8") as catalog_file:
+with open(catalog_path, encoding="utf-8") as catalog_file:
     source_catalog = json.load(catalog_file)
 whitelist_path = WHITELIST_PATH if os.path.isabs(WHITELIST_PATH) else os.path.join(os.getcwd(), WHITELIST_PATH)
-with open(whitelist_path, "r", encoding="utf-8") as whitelist_file:
+with open(whitelist_path, encoding="utf-8") as whitelist_file:
     whitelist_data = json.load(whitelist_file)
 approved_domains = {
     domain.lower().strip("."): tier
@@ -208,6 +191,8 @@ for root, _, files in os.walk(RAW_DIR):
             provenance = source_catalog.get(source_key) or source_catalog.get(source_name)
             if not isinstance(provenance, dict):
                 raise ValueError(f"No reviewed provenance entry for {source_name}")
+            if provenance.get("_needs_review"):
+                raise ValueError(f"Provenance entry for {source_name} is still a draft (_needs_review)")
             missing = [key for key in required_provenance if not str(provenance.get(key, "")).strip()]
             if missing:
                 raise ValueError(f"Missing provenance fields for {source_name}: {', '.join(missing)}")
@@ -292,6 +277,8 @@ try:
         db = VectorStore.from_documents(chunks, embeddings)
         db.save_local(build_path)
         print(f"✅ FAISS index built at {VECTOR_PATH} ({len(chunks)} chunks)")
+
+    write_index_info(build_path, chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP)
 
     backup_path = None
     previous_path = vector_target + ".previous"

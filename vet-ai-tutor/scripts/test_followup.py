@@ -1,14 +1,14 @@
 """Quick test: follow-up retrieval quality."""
-import sys, os, time
+import sys
+import os
+import time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from langchain_ollama import OllamaLLM
 from vet_ai_tutor.core import Tutor
-from vet_ai_tutor.llm_adapter import OllamaAdapter
-from vet_ai_tutor.config import VECTOR_PATH, LLM_MODEL, RETRIEVER_K
+from vet_ai_tutor.llm_adapter import build_llm
+from vet_ai_tutor.config import VECTOR_PATH
 
-llm = OllamaLLM(model=LLM_MODEL, num_predict=512)
-adapter = OllamaAdapter(llm)
+adapter = build_llm()
 tutor = Tutor(llm=adapter, vector_path=VECTOR_PATH)
 
 # First question

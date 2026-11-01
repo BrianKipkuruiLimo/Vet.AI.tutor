@@ -1,10 +1,11 @@
-FROM llama3.2:3b
-# Tight context window — reduces KV cache RAM by ~50% vs default 4096
-PARAMETER num_ctx 1024
-# Cap output at 200 tokens (~120 words) — each token = ~200ms on i7 CPU
-PARAMETER num_predict 200
-# Slightly lower temperature for more focused, shorter answers
-PARAMETER temperature 0.4
-# Stop early on these patterns to avoid runaway generation
+# Optional tuned model for CPU laptops: `ollama create vet-tutor -f Modelfile`,
+# then run the app with VET_LLM_MODEL=vet-tutor. The app already passes the
+# same settings (and disables Qwen3 thinking) when using qwen3:1.7b directly.
+FROM qwen3:1.7b
+# Fits the system prompt + 5 retrieved chunks + the answer; larger costs RAM and speed
+PARAMETER num_ctx 2048
+# ~150 words; on a 2-core i7 each token takes ~40-60 ms
+PARAMETER num_predict 256
+# Low temperature keeps answers close to the cited passages
+PARAMETER temperature 0.3
 PARAMETER stop "SOURCES:"
-PARAMETER stop "\n\n\n"
