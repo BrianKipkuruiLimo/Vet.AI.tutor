@@ -59,6 +59,29 @@ Streamlit is used only for the developer dashboard (see below); it is a dev depe
 
 Knowledge collection, scraping, review, and index creation are developer tasks. Offline users receive a built application, the Ollama runtime and models, and a vetted knowledge index. They ask questions and may install a **signed** knowledge patch. They never ingest source documents.
 
+## Developer dashboard
+
+Most developer work is done in the dashboard. It runs locally and is not part of the student app:
+
+```bash
+uv run streamlit run dev_dashboard.py      # http://localhost:8502
+```
+
+`.streamlit/config.toml` binds it to `127.0.0.1`. Keep it that way: the dashboard edits the source catalog, rebuilds the index and signs releases.
+
+| Page | What you do there |
+|---|---|
+| **Sources** | Review the drafted metadata for every lecture file: filter by course code (parsed from file names, for example `VMED 344`), edit cells, set a field for a whole course at once, preview a file's extracted text, and approve every ready draft in the view with one click. Approval runs the rebuild's own checks; the catalog is backed up before each change. Uploading documents here saves them to `data/raw_notes/uploaded/` and drafts their metadata. |
+| **Index** | Dry run (about a minute, no embedding), full rebuild, OCR of scanned PDFs, install hints for Tesseract and LibreOffice, and the last rebuild report (unreadable, scanned, unapproved files). |
+| **Web staging** | Harvest a whitelisted page, check and correct each staged record's provenance, see injection warnings, approve, and ingest approved records. |
+| **Evaluation** | Run the retrieval evaluation and the answer benchmark (optionally with RAGAS), and see recall, MRR, grounding and speed over time. |
+| **Quiz** | Generate draft questions, review each one next to its source passage (approve, reject, or choose the correct option), and publish to the bank. |
+| **Release** | Signing-key status and fingerprint, key generation, patch creation, created patches, and recent activity. |
+
+Long tasks (rebuild, OCR, evaluation, quiz generation, patch creation) run as **background jobs**. They keep running if you close the browser tab, the page shows live progress and the full output, and they can be cancelled. Jobs that write the index (rebuild, ingest, create patch) can't run at the same time. Job records are kept in `data/jobs/`.
+
+Every action is also available as a command, as described below.
+
 ## Developer ingestion workflow
 
 ### Local documents (lecture notes, PDFs, slides)
@@ -70,7 +93,7 @@ Knowledge collection, scraping, review, and index creation are developer tasks. 
    python scripts/draft_source_metadata.py --course "BVM" --default-author "Your institution"
    ```
 
-   This reads titles, authors and years from each file's properties and its filename, and writes them to `data/source_metadata.draft.json`. Every draft is marked `"_needs_review": true` and has an empty `source_tier`, so it can't be indexed by accident.
+   This reads titles, authors and years from each file's properties and its filename, and writes them to `data/source_metadata.draft.json`. Running it again only adds new files; existing drafts and your edits are kept (`--fresh` starts over). Every draft is marked `"_needs_review": true` and has an empty `source_tier`, so it can't be indexed by accident.
 3. Review each draft:
    - check `source_title`, `author`, `journal` (the course or publisher) and `publication_year`;
    - set `source_tier` to `tier_1` or `tier_2`;
@@ -136,11 +159,7 @@ python scripts/ingest_staged.py
 
 Only approved records with complete provenance and an approved tier are ingested. Records with `injection_warnings` are refused until you remove the flagged text, or confirm it is harmless by setting `"injection_warnings_reviewed": true`. Exact duplicate content is rejected.
 
-The developer dashboard (uploads, scraping, review, ingestion, patches) must stay bound to localhost:
-
-```bash
-streamlit run dev_dashboard.py --server.address 127.0.0.1 --server.port 8502
-```
+The **Web staging** page of the developer dashboard does the same steps with forms.
 
 ## Knowledge patches (signed)
 
