@@ -25,7 +25,6 @@ dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.30.0",
     "python-multipart>=0.0.9",      # FastAPI file uploads (knowledge patches)
-    "streamlit>=1.35.0",
     # Developer ingestion: web harvesting
     "requests>=2.31.0",
     "beautifulsoup4>=4.12.0",
@@ -41,6 +40,7 @@ dev = [
     "mypy>=1.13.0",
     "pre-commit>=4.0.0",
     "pillow>=10.0.0",      # page rendering for scripts/ocr_scanned_pdfs.py
+    "streamlit>=1.40.0",   # developer dashboard only; not shipped to students
 ]
 eval = [
     "ragas>=0.3",

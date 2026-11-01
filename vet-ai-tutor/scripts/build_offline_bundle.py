@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_ITEMS = ("requirements.txt", "vet_ai_tutor", "vet_ai_tutor_app.py", "static", "scripts")
+APP_ITEMS = ("requirements.txt", "vet_ai_tutor", "static", "scripts")
 sys.path.insert(0, str(ROOT))
 from vet_ai_tutor.config import VECTOR_BACKEND, EMBEDDING_MODEL, LLM_MODEL, PATCH_PUBLIC_KEY_PATH, project_path
 

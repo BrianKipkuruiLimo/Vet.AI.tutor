@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Launch the Vet AI Tutor Streamlit chat app.
+# Launch the Vet AI Tutor web app (FastAPI + chat page).
 #
-# Usage (from repo root):
+# Usage (from the vet-ai-tutor directory):
 #   bash scripts/start.sh
 #
 # This will:
 #   1. Activate the virtual environment
-#   2. Check that Ollama is reachable
-#   3. Launch the Streamlit app (auto-opens in your browser)
+#   2. Make sure Ollama is running
+#   3. Warn if no knowledge index has been built
+#   4. Start the API and open the chat page in your browser when it is ready
 
 set -e
 
@@ -15,13 +16,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_DIR"
 
-VENV_PATH=".venv"
-
-# Activate venv
-if [ -f "$VENV_PATH/bin/activate" ]; then
-    source "$VENV_PATH/bin/activate"
-elif [ -f "venv/bin/activate" ]; then
-    source "venv/bin/activate"
+if [ -f ".venv/bin/activate" ]; then
+    source ".venv/bin/activate"
 else
     echo "❌ No virtual environment found. Run: bash scripts/setup_env.sh"
     exit 1
@@ -30,12 +26,11 @@ fi
 echo "🐄 Vet AI Tutor — Starting up..."
 echo ""
 
-# Quick Ollama check
 if command -v ollama &>/dev/null; then
     if ollama list &>/dev/null; then
         echo "✅ Ollama is running"
     else
-        echo "⚠️  Ollama is installed but may not be running. Starting it..."
+        echo "⚠️  Ollama is installed but not running. Starting it..."
         ollama serve &>/dev/null &
         sleep 2
     fi
@@ -43,25 +38,36 @@ else
     echo "⚠️  Ollama not found on PATH — make sure it's running separately"
 fi
 
-# Check vectorstore exists
-if [ -d "data/chroma_db" ] && [ "$(ls -A data/chroma_db 2>/dev/null)" ]; then
-    echo "✅ Vectorstore found at data/chroma_db"
-elif [ -d "data/vectorstore" ] && [ "$(ls -A data/vectorstore 2>/dev/null)" ]; then
-    echo "✅ Vectorstore found at data/vectorstore"
+INDEX_PATH="${VET_VECTOR_PATH:-data/chroma_db}"
+if [ -d "$INDEX_PATH" ] && [ "$(ls -A "$INDEX_PATH" 2>/dev/null)" ]; then
+    echo "✅ Knowledge index found at $INDEX_PATH"
 else
-    echo "⚠️  No vectorstore found. Build it first:"
+    echo "⚠️  No knowledge index found. Build it first:"
     echo "   python scripts/rebuild_vectorstore.py"
     echo ""
 fi
 
-echo ""
-echo "🚀 Launching Streamlit chat interface..."
-echo "   The app will open in your browser automatically."
-echo "   Press Ctrl+C to stop."
-echo ""
+PORT="${VET_API_PORT:-8000}"
+URL="http://localhost:$PORT"
 
-# Launch Streamlit — auto-opens browser
-streamlit run vet_ai_tutor_app.py \
-    --server.port 8501 \
-    --server.headless false \
-    --browser.gatherUsageStats false
+# Open the browser once the API answers /health (model loading takes a few seconds).
+(
+    for _ in $(seq 1 120); do
+        if curl -fs "$URL/health" >/dev/null 2>&1; then
+            echo "🌐 Opening $URL"
+            if command -v xdg-open &>/dev/null; then
+                xdg-open "$URL" >/dev/null 2>&1 || true
+            elif command -v open &>/dev/null; then
+                open "$URL" || true
+            fi
+            exit 0
+        fi
+        sleep 1
+    done
+    echo "⚠️  The API did not answer within 2 minutes; check the log above."
+) &
+
+echo ""
+echo "🚀 Starting the API on $URL (Ctrl+C to stop)..."
+echo ""
+exec python -m vet_ai_tutor.api

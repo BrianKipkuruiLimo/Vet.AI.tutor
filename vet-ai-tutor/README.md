@@ -43,7 +43,9 @@ python -m vet_ai_tutor.api
 
 Open `http://localhost:8000`. The server listens on localhost only. To serve other devices on a classroom LAN, set `VET_API_HOST=0.0.0.0` and add their address to `VET_CORS_ORIGINS`.
 
-The Streamlit app is an alternative interface: `bash scripts/start.sh` (port 8501). Each browser tab keeps its own conversation in both interfaces.
+Or run `bash scripts/start.sh`, which also checks that Ollama and the index are ready and opens the chat page when the server is up. Each browser tab keeps its own conversation.
+
+Streamlit is used only for the developer dashboard (see below); it is a dev dependency and is not shipped to students.
 
 ## How a question is answered
 
