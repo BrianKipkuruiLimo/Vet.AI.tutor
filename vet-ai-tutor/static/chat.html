@@ -335,6 +335,25 @@
             font-family: inherit;
         }
 
+        .quiz-options { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+        .quiz-option {
+            text-align: left;
+            background: transparent;
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            padding: 8px 12px;
+            border-radius: var(--radius-sm);
+            font-size: 0.88rem;
+            font-family: inherit;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .quiz-option:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-dim); }
+        .quiz-option:disabled { cursor: default; opacity: 0.75; }
+        .quiz-option.correct { border-color: #4ade80; background: #22c55e33; opacity: 1; }
+        .quiz-option.wrong { border-color: #ef4444; background: #ef444433; opacity: 1; }
+        .quiz-feedback { margin-top: 10px; font-size: 0.85rem; color: var(--text-secondary); }
+
         .followup-btn:hover {
             border-color: var(--accent);
             color: var(--accent);
@@ -424,6 +443,7 @@
             </div>
         </div>
         <div class="header-actions">
+            <button class="btn-icon" id="quizBtn" title="Quiz me (type a topic first to filter)">🧠</button>
             <button class="btn-icon" id="knowledgeUpdateBtn" title="Update Knowledge Base">⬆️</button>
             <button class="btn-icon" id="clearBtn" title="Clear chat">🗑️</button>
             <button class="btn-icon" id="docsBtn" title="API Docs" onclick="window.open('/docs','_blank')">📄</button>
@@ -519,6 +539,7 @@
         sendBtn.addEventListener('click', sendMessage);
         clearBtn.addEventListener('click', clearChat);
         knowledgeUpdateBtn.addEventListener('click', updateKnowledgeBase);
+        document.getElementById('quizBtn').addEventListener('click', startQuiz);
 
         // Check health on load
         checkHealth();
@@ -724,6 +745,83 @@
                 .replace(/`(.*?)`/g, '<code>$1</code>')
                 .replace(/\[S(\d+)\]/g, '<strong>[S$1]</strong>')
                 .replace(/\n/g, '<br>');
+        }
+
+        // ── Quiz mode: reviewed questions; answers are graded by the server ──
+        async function startQuiz() {
+            if (isStreaming) return;
+            if (welcomeScreen) welcomeScreen.style.display = 'none';
+            const topic = questionInput.value.trim();
+            questionInput.value = '';
+            const intro = addMessage('bot', '', true);
+            try {
+                const res = await fetch(`${API_BASE}/quiz?n=5&topic=${encodeURIComponent(topic)}`);
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail || 'Quiz unavailable');
+                if (data.questions.length === 0) {
+                    updateBotMessage(intro, data.available === 0
+                        ? 'No quiz questions have been published yet. A developer can add them with scripts/generate_quiz.py and scripts/review_quiz.py.'
+                        : `No quiz questions match "${topic}". Clear the box to quiz on everything.`);
+                    return;
+                }
+                updateBotMessage(intro, `Quiz${topic ? ` on "${topic}"` : ''}: ${data.questions.length} question(s). Pick an answer for each.`);
+                const score = { correct: 0, answered: 0, total: data.questions.length };
+                for (const [i, q] of data.questions.entries()) {
+                    await askQuizQuestion(q, i + 1, score);
+                }
+                addMessage('bot', `Quiz finished: **${score.correct}/${score.total}** correct.`);
+            } catch (err) {
+                updateBotMessage(intro, `⚠️ Error: ${err.message}`);
+            }
+        }
+
+        function askQuizQuestion(q, number, score) {
+            return new Promise((resolve) => {
+                const msg = addMessage('bot', `**Q${number}.** ${q.question}`);
+                const contentEl = msg.querySelector('.message-content');
+                const list = document.createElement('div');
+                list.className = 'quiz-options';
+                const buttons = q.options.map((option, index) => {
+                    const btn = document.createElement('button');
+                    btn.className = 'quiz-option';
+                    btn.textContent = `${'ABCD'[index]}. ${option}`;
+                    btn.addEventListener('click', async () => {
+                        buttons.forEach(b => { b.disabled = true; });
+                        try {
+                            const res = await fetch(`${API_BASE}/quiz/check`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ id: q.id, choice: index }),
+                            });
+                            const result = await res.json();
+                            if (!res.ok) throw new Error(result.detail || 'Could not check answer');
+                            buttons[result.answer_index].classList.add('correct');
+                            if (!result.correct) btn.classList.add('wrong');
+                            score.answered += 1;
+                            if (result.correct) score.correct += 1;
+                            const where = [result.source_title || result.source,
+                                           result.page ? `p. ${result.page}` : '',
+                                           result.slide ? `slide ${result.slide}` : ''].filter(Boolean).join(' · ');
+                            const feedback = document.createElement('div');
+                            feedback.className = 'quiz-feedback';
+                            feedback.innerHTML = `${result.correct ? '✅ Correct.' : '❌ Not quite.'} ${escapeHtml(result.explanation)}`
+                                + `<br>📄 ${escapeHtml(where)}`;
+                            contentEl.appendChild(feedback);
+                        } catch (err) {
+                            const feedback = document.createElement('div');
+                            feedback.className = 'quiz-feedback';
+                            feedback.textContent = `⚠️ ${err.message}`;
+                            contentEl.appendChild(feedback);
+                        }
+                        chatContainer.scrollTop = chatContainer.scrollHeight;
+                        resolve();
+                    });
+                    list.appendChild(btn);
+                    return btn;
+                });
+                contentEl.appendChild(list);
+                chatContainer.scrollTop = chatContainer.scrollHeight;
+            });
         }
 
         async function clearChat() {

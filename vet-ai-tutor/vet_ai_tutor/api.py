@@ -47,7 +47,7 @@ SESSION_ID_PATTERN = r"^[A-Za-z0-9_-]{8,64}$"
 # ---------------------------------------------------------------------------
 # Tutor lifecycle
 # ---------------------------------------------------------------------------
-_state: dict[str, Any] = {"tutor": None, "start_time": None, "init_error": None}
+_state: dict[str, Any] = {"tutor": None, "start_time": None, "init_error": None, "quiz": None}
 _init_lock = threading.Lock()
 
 
@@ -55,8 +55,10 @@ def _init_tutor():
     """Initialize the Tutor with the configured Ollama LLM and vectorstore."""
     from vet_ai_tutor.core import Tutor
     from vet_ai_tutor.llm_adapter import build_llm
+    from vet_ai_tutor.quiz import QuizBank
 
     with _init_lock:
+        _state["quiz"] = QuizBank()  # reloaded with the index after knowledge updates
         llm = build_llm()
         tutor = Tutor(llm=llm, vector_path=VECTOR_PATH)
         llm.warm_up()
@@ -400,6 +402,56 @@ def followups(req: FollowupRequest, tutor=Depends(get_tutor)):
         logger.exception("Error generating follow-ups")
         suggestions = []
     return FollowupResponse(followups=suggestions)
+
+
+# ---------------------------------------------------------------------------
+# Quiz mode (reviewed question bank shipped with the knowledge index)
+# ---------------------------------------------------------------------------
+
+class QuizQuestion(BaseModel):
+    id: str
+    question: str
+    options: List[str]
+
+
+class QuizResponse(BaseModel):
+    questions: List[QuizQuestion]
+    available: int
+
+
+class QuizCheckRequest(BaseModel):
+    id: str = Field(..., max_length=64)
+    choice: int = Field(..., ge=0, le=3)
+
+
+def get_quiz():
+    from vet_ai_tutor.quiz import QuizBank
+    if _state["quiz"] is None:
+        _state["quiz"] = QuizBank()
+    return _state["quiz"]
+
+
+@app.get("/quiz", response_model=QuizResponse, tags=["quiz"])
+def quiz(n: int = 5, topic: str = "", bank=Depends(get_quiz)):
+    """Random reviewed questions (answers are not included)."""
+    if not 1 <= n <= 20 or len(topic) > 100:
+        raise HTTPException(status_code=400, detail="n must be 1-20 and topic at most 100 characters.")
+    return QuizResponse(questions=[QuizQuestion(**q) for q in bank.pick(n, topic)], available=len(bank))
+
+
+@app.get("/quiz/topics", tags=["quiz"])
+def quiz_topics(bank=Depends(get_quiz)):
+    """Source documents that have quiz questions, with counts."""
+    return {"topics": bank.topics(), "total": len(bank)}
+
+
+@app.post("/quiz/check", tags=["quiz"])
+def quiz_check(req: QuizCheckRequest, bank=Depends(get_quiz)):
+    """Grade one answer; returns the correct option, explanation and source."""
+    result = bank.check(req.id, req.choice)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Unknown question id.")
+    return result
 
 
 def _valid_session(session_id: str) -> bool:
