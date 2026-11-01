@@ -34,7 +34,7 @@ Switch models with `VET_LLM_MODEL`, for example `VET_LLM_MODEL=qwen3:4b python -
 ## Quick start
 
 ```bash
-bash scripts/setup_env.sh
+bash scripts/setup_env.sh        # uses uv if installed, otherwise pip
 source .venv/bin/activate
 ollama pull qwen3:1.7b
 ollama pull nomic-embed-text
@@ -76,13 +76,42 @@ Knowledge collection, scraping, review, and index creation are developer tasks. 
    - move the entry into `data/source_metadata.json`.
 
    You can approve files in batches. Files without a reviewed entry are skipped and listed in the rebuild output.
-4. Rebuild the index:
+4. Check what will be indexed, then rebuild:
 
    ```bash
+   python scripts/rebuild_vectorstore.py --dry-run   # fast: no embedding
    python scripts/rebuild_vectorstore.py
    ```
 
-   The script builds the new index beside the current one, keeps a backup, and swaps it in only when at least one reviewed chunk exists. It also writes `index_info.json`, which records the embedding model and the prefixes the index was built with.
+   The dry run lists files that are approved, not yet approved, unreadable, scanned (need OCR) or contain no text. The rebuild builds the new index beside the current one, keeps a backup, and swaps it in. It also writes `index_info.json`, which records the embedding model and the prefixes the index was built with. The full report is saved to `archive/rebuild_summary.json`.
+
+   Embedding is the slow step: about 2–3 chunks per second on the reference laptop, so the full set of notes (about 30,000 chunks) takes several hours the first time. Close other heavy programs such as browsers while it runs. Vectors are cached in `data/cache/embeddings/`, so later rebuilds only embed new or changed chunks, and an interrupted rebuild resumes where it stopped.
+
+#### How documents are read
+
+| Format | Reader | What is extracted |
+|---|---|---|
+| PDF | pypdfium2 | Text per page, keeping bullet line breaks; about 15× faster than pypdf on these notes |
+| PPTX | python-pptx | Text boxes, tables (`cell \| cell`), grouped shapes and speaker notes, per slide |
+| DOCX | python-docx | Paragraphs and tables in document order |
+| `.doc` / `.ppt` | LibreOffice, then the above | Converted once into `data/cache/converted/`; the original file and its catalog entry are unchanged |
+| Damaged PPTX/DOCX | Direct XML read | Text is recovered even when embedded images are corrupt or the archive is truncated |
+| CSV, TXT, MD, JSON | Built in | Rows as `column: value`; text as is |
+
+Converting legacy Office files needs LibreOffice's document components (the plain `libreoffice-core` package can't open documents):
+
+```bash
+sudo apt install libreoffice-writer-nogui libreoffice-impress-nogui
+```
+
+**Scanned PDFs.** Pages with no text layer are listed under "Needs OCR". OCR them once on the developer machine (requires `sudo apt install tesseract-ocr`):
+
+```bash
+python scripts/ocr_scanned_pdfs.py               # PDFs that are mostly scanned
+python scripts/ocr_scanned_pdfs.py --all-empty   # also image-only pages inside text PDFs
+```
+
+OCR text is cached in `data/cache/ocr/`, keyed by file content, so the original PDFs are never modified, and the next rebuild picks it up. Only pages where Tesseract's mean word confidence is at least 70% (`VET_OCR_MIN_CONFIDENCE`) are indexed. Handwritten pages typically score much lower and would only add gibberish, so they are reported but skipped.
 
 > **Rebuild required after this upgrade.** `nomic-embed-text` expects the prefixes `search_query:` / `search_document:`, which the app now applies. An index built before this change has no `index_info.json`; the app still works with it, but shows a warning and retrieves less accurately until you rebuild.
 
@@ -170,33 +199,104 @@ On the offline machine, extract the archive, run `./install_offline.sh`, and sta
 | GET | `/history?session_id=` | One session's conversation |
 | POST | `/reset` | `{session_id}`: clear one session's conversation |
 | POST | `/followups` | Suggested follow-up questions |
+| GET | `/quiz?n=5&topic=` | Random reviewed quiz questions (without answers) |
+| POST | `/quiz/check` | `{id, choice}` → correct option, explanation, source |
+| GET | `/quiz/topics` | Documents with quiz questions, with counts |
 | GET | `/dev/staging`, `/dev/health` | Developer status (`X-Admin-Token` required) |
 | POST | `/dev/cache/clear` | Clear cached answers (`X-Admin-Token` required) |
 | POST | `/knowledge/update` | Apply a signed patch (`X-Admin-Token` required) |
 
 Every error response has the same shape: `{"error", "detail", "request_id"}`. Question endpoints are rate-limited per client (`VET_RATE_LIMIT_PER_MINUTE`, default 20) to protect a CPU-bound host. Interactive docs are at `/docs`.
 
+## Dependencies
+
+Dependencies are declared in `pyproject.toml` and pinned to exact versions in `uv.lock`, so every developer machine, CI run and offline bundle gets the same packages. `requirements.txt` is generated from the lock, with hashes, for pip installs and the offline bundle builder. Don't edit it by hand:
+
+```bash
+uv add "some-package>=1.0"          # or: uv add --group dev some-tool
+uv export --format requirements-txt --no-dev --frozen --output-file requirements.txt
+```
+
+CI fails if `requirements.txt` and `uv.lock` disagree. Groups:
+- the default **dev** group (installed by `uv sync`): pytest, ruff, mypy, pre-commit, and Pillow for OCR;
+- the optional **eval** group (`uv sync --group eval`): RAGAS.
+
+Neither group ships to students.
+
+`uv sync` removes packages that aren't in the lock. If you installed extras by hand (for example `langchain-huggingface` for the optional embedding fallback), use `uv sync --inexact`.
+
 ## Tests, linting and evaluation
 
 ```bash
-pip install -r requirements-dev.txt
-ruff check .
-mypy
-pytest -q
+uv run ruff check .
+uv run mypy
+uv run pytest -q
 ```
 
-The tests use fakes, so they need neither Ollama nor an index. CI (`.github/workflows/ci.yml` at the repository root) runs all three on Python 3.10 and 3.12. To lint on every commit, run `pre-commit install` from the repository root.
+The tests use fakes and generate their own sample documents, so they need neither Ollama nor an index. CI (`.github/workflows/ci.yml` at the repository root) runs them on Python 3.10, 3.12 and 3.13. To lint on every commit, run `pre-commit install` from the repository root.
 
-Measure retrieval quality after every change to chunking, the embedding model or retrieval settings:
+### Retrieval quality
+
+Measure after every change to chunking, the embedding model or retrieval settings:
 
 ```bash
 python scripts/evaluate_retrieval.py                  # hybrid recall@k and MRR
 python scripts/evaluate_retrieval.py --mode vector    # compare with vector-only
 python scripts/evaluate_retrieval.py --limit 20 --min-recall 0.5   # fails below 50%
-python scripts/benchmark.py                           # answer quality and speed
 ```
 
-A QA item in `data/eval/qa_pairs.json` counts as found when a retrieved chunk comes from its `source` file (and `page`, if given). Items without `source` fall back to matching words from the answer, which is less reliable, so adding `source` to each item is the most useful way to improve the evaluation set.
+A QA item in `data/eval/qa_pairs.json` counts as found when a retrieved chunk comes from its `source` file (and `page` or `slide`, if given). Items without `source` fall back to matching words from the answer, which is much less reliable.
+
+To attach sources, someone who knows the material runs:
+
+```bash
+python scripts/review_qa_sources.py          # pick the passage that answers each question
+python scripts/review_qa_sources.py --add    # write new questions first
+```
+
+For each question the tool shows the reference answer and the top retrieved passages; the reviewer presses 1–9 to choose one, `n` if none is right, `m` to type a source, or `s` to skip. Progress is saved after every answer. Aim for 150–200 questions spread across courses.
+
+### Answer quality
+
+```bash
+python scripts/benchmark.py --limit 10      # quick check
+python scripts/benchmark.py                 # all questions
+python scripts/benchmark.py --ragas         # adds RAGAS scores (slow; see below)
+```
+
+Every run reports cheap, deterministic checks alongside timing:
+- **Declined:** how often the tutor answered "not found".
+- **Cited a source:** share of answers that cite at least one `[S#]`.
+- **Invalid citations:** answers citing a passage that wasn't retrieved.
+- **Key-term recall:** share of the reference answer's terms that appear in the answer.
+- **Grounding:** share of the answer's terms that appear in the retrieved passages. Low grounding suggests the model added things its sources don't say; the benchmark prints the unsupported terms.
+
+`--ragas` adds two LLM-judged RAGAS metrics:
+- **faithfulness:** are the answer's claims supported by the passages?
+- **context recall:** do the passages cover the reference answer?
+
+They use a local judge model (`--judge-model`, default `qwen3:4b`; run `ollama pull qwen3:4b` first) and the eval group (`uv sync --group eval`). With a 1.7B judge it takes about 2.5 minutes per question on the reference laptop, so run it overnight before releases. A small judge is noisy, so compare runs with each other rather than reading scores as absolute. In a sanity check, a correct answer scored faithfulness 1.0 and a fabricated one 0.0.
+
+## Quiz mode
+
+Students press 🧠 in the chat to answer five multiple-choice questions. If they type a topic first, the quiz is limited to that topic. Each answer shows the explanation and the source document and page. Questions come from a **reviewed bank**: generating one takes 20–40 s on a laptop CPU, which is too slow to do live, and generated questions need checking.
+
+```bash
+python scripts/generate_quiz.py --limit 20                       # drafts -> data/quiz/pending.json
+python scripts/generate_quiz.py --model qwen3:4b --sources mastitis --limit 10
+python scripts/review_quiz.py                                    # approve, reject, or fix the answer
+python scripts/review_quiz.py --publish                          # -> <index>/quiz_bank.json
+```
+
+Generated drafts are rejected automatically when:
+- they don't have exactly 4 distinct options;
+- an option is "all/none of the above";
+- the correct option isn't supported by the source passage;
+- a "wrong" option is also supported by the passage, meaning there are two correct answers.
+
+Small models often produce that last problem, so review is still essential; `qwen3:4b` writes noticeably better questions than the default model.
+
+The published bank is stored inside the index directory. It ships with signed knowledge patches and offline bundles, and survives rebuilds. The API never sends answers to the browser; `/quiz/check` grades each choice on the server.
 
 ## Configuration
 
@@ -213,5 +313,7 @@ All settings are in `vet_ai_tutor/config.py` and can be overridden with `VET_`-p
 | `VET_API_HOST` / `VET_API_PORT` | `127.0.0.1` / `8000` | Server bind address |
 | `VET_ADMIN_TOKEN` | unset | Enables the developer routes |
 | `VET_USE_RERANKER` | `0` | Cross-encoder re-ranking (needs `sentence-transformers` and a cached model) |
+| `VET_OCR_MIN_CONFIDENCE` | `70` | Minimum Tesseract confidence for an OCR'd page to be indexed |
+| `VET_INGEST_CACHE_DIR` | `data/cache` | OCR text, converted legacy files and the embedding cache |
 
 The vector backend is Chroma; FAISS remains available as a legacy fallback.
