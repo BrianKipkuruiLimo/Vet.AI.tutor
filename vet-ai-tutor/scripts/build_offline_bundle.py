@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APP_ITEMS = ("requirements.txt", "vet_ai_tutor", "vet_ai_tutor_app.py", "static", "scripts")
 sys.path.insert(0, str(ROOT))
-from vet_ai_tutor.config import VECTOR_BACKEND, EMBEDDING_MODEL, LLM_MODEL
+from vet_ai_tutor.config import VECTOR_BACKEND, EMBEDDING_MODEL, LLM_MODEL, PATCH_PUBLIC_KEY_PATH, project_path
 
 
 def build(output: str, model_store: str, ollama_installer: str):
@@ -61,6 +61,13 @@ def build(output: str, model_store: str, ollama_installer: str):
             else:
                 shutil.copy2(src, dst)
         shutil.copytree(index, bundle / "data" / "knowledge_index")
+        # Offline installs verify knowledge patches with the developer's public key.
+        public_key = Path(project_path(PATCH_PUBLIC_KEY_PATH))
+        if public_key.is_file():
+            shutil.copy2(public_key, bundle / "data" / "patch_signing_public.pem")
+        else:
+            print(f"WARNING: {public_key} not found; this bundle will refuse all knowledge patches. "
+                  "Run scripts/generate_signing_key.py first.")
         shutil.copytree(model_store, bundle / "ollama-models")
         shutil.copy2(installer, bundle / f"ollama-installer{installer.suffix}")
         wheelhouse = bundle / "wheelhouse"

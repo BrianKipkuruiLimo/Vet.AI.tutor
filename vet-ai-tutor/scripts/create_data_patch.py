@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Create a checksummed, versioned full knowledge-base patch."""
+"""Create a checksummed, signed, versioned full knowledge-base patch."""
 import argparse
 import hashlib
 import json
-import os
 import re
 import sys
 import zipfile
@@ -12,7 +11,11 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
-from vet_ai_tutor.config import VECTOR_PATH, VECTOR_BACKEND, EMBEDDING_MODEL, LLM_MODEL
+from vet_ai_tutor.config import (
+    VECTOR_PATH, VECTOR_BACKEND, EMBEDDING_MODEL, LLM_MODEL, PATCH_SIGNING_KEY_PATH,
+)
+from vet_ai_tutor.embeddings import embedding_profile
+from vet_ai_tutor.signing import SIGNATURE_FILE, sign
 
 REQUIRED_METADATA = ("source_title", "author", "journal", "publication_year", "source_url", "source_tier")
 
@@ -50,7 +53,14 @@ def validate_index(source: Path | str | None = None) -> int:
     return total
 
 
-def create_patch(version: str | None = None, output_dir: str | None = None) -> Path:
+def create_patch(version: str | None = None, output_dir: str | None = None,
+                 signing_key: str | Path | None = PATCH_SIGNING_KEY_PATH) -> Path:
+    """Package the active index. Pass signing_key=None to build an unsigned patch."""
+    if signing_key is not None and not Path(signing_key).is_file():
+        raise ValueError(
+            f"Signing key not found: {signing_key}. Create one with "
+            "`python scripts/generate_signing_key.py`, or pass --unsigned for local testing."
+        )
     source = Path(VECTOR_PATH).resolve()
     if VECTOR_BACKEND == "chroma":
         validate_index(source)
@@ -70,13 +80,17 @@ def create_patch(version: str | None = None, output_dir: str | None = None) -> P
         "format": 2, "version": version,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "vector_backend": VECTOR_BACKEND, "embedding_model": EMBEDDING_MODEL,
+        "embedding_profile": embedding_profile(),
         "llm_model": LLM_MODEL, "file_count": len(files), "files": files,
     }
+    manifest_bytes = json.dumps(manifest, indent=2).encode("utf-8")
     out = Path(output_dir or PROJECT_ROOT / "data" / "patches").resolve()
     out.mkdir(parents=True, exist_ok=True)
     target = out / f"vet_ai_data_patch_{version}.zip"
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-        zf.writestr("manifest.json", json.dumps(manifest, indent=2))
+        zf.writestr("manifest.json", manifest_bytes)
+        if signing_key is not None:
+            zf.writestr(SIGNATURE_FILE, sign(manifest_bytes, signing_key))
         for rel in files:
             zf.write(source / rel, f"vectorstore/{rel}")
     return target
@@ -86,9 +100,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version")
     parser.add_argument("--output")
+    parser.add_argument("--signing-key", default=PATCH_SIGNING_KEY_PATH,
+                        help="Ed25519 private key (default: %(default)s)")
+    parser.add_argument("--unsigned", action="store_true",
+                        help="Build without a signature (only accepted where unsigned patches are allowed)")
     args = parser.parse_args()
     try:
-        result = create_patch(args.version, args.output)
+        result = create_patch(args.version, args.output, None if args.unsigned else args.signing_key)
         print(f"Created {result} ({result.stat().st_size / 1024 / 1024:.1f} MiB)")
     except Exception as exc:
         parser.exit(1, f"Patch creation failed: {exc}\n")

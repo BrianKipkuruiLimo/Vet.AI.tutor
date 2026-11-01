@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate and atomically apply a versioned knowledge-base ZIP patch."""
+"""Verify, validate and atomically apply a signed knowledge-base ZIP patch."""
 import argparse
 import hashlib
 import json
@@ -14,7 +14,12 @@ from pathlib import Path, PurePosixPath
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
-from vet_ai_tutor.config import VECTOR_PATH, VECTOR_BACKEND, BACKUPS_DIR, EMBEDDING_MODEL
+from vet_ai_tutor.config import (
+    VECTOR_PATH, VECTOR_BACKEND, BACKUPS_DIR, EMBEDDING_MODEL,
+    PATCH_PUBLIC_KEY_PATH, ALLOW_UNSIGNED_PATCHES, project_path,
+)
+from vet_ai_tutor.embeddings import embedding_profile
+from vet_ai_tutor.signing import SIGNATURE_FILE, verify
 
 UPDATE_LOG = PROJECT_ROOT / "data" / "update_log.json"
 MAX_PATCH_BYTES = int(os.environ.get("VET_MAX_PATCH_BYTES", str(20 * 1024**3)))
@@ -38,14 +43,36 @@ def _safe_members(zf: zipfile.ZipFile) -> list[tuple[zipfile.ZipInfo, str]]:
     return result
 
 
+def _check_signature(zf: zipfile.ZipFile, names: set, manifest_bytes: bytes,
+                     public_key_path: str | Path | None, allow_unsigned: bool) -> None:
+    key = Path(project_path(str(public_key_path))) if public_key_path else None
+    if key is None or not key.is_file():
+        if allow_unsigned:
+            print("WARNING: no patch public key configured; accepting patch without signature check.")
+            return
+        raise ValueError(
+            f"No trusted patch public key at {key}. Install the developer's "
+            "patch_signing_public.pem, or set VET_ALLOW_UNSIGNED_PATCHES=1 for development."
+        )
+    if SIGNATURE_FILE not in names:
+        raise ValueError("Patch is not signed")
+    verify(manifest_bytes, zf.read(SIGNATURE_FILE), key)
+
+
 def validate_patch(patch_path: str | Path, expected_backend: str = VECTOR_BACKEND,
-                   expected_embedding_model: str = EMBEDDING_MODEL) -> dict:
+                   expected_embedding_model: str = EMBEDDING_MODEL,
+                   public_key_path: str | Path | None = None,
+                   allow_unsigned: bool | None = None) -> dict:
+    public_key_path = PATCH_PUBLIC_KEY_PATH if public_key_path is None else public_key_path
+    allow_unsigned = ALLOW_UNSIGNED_PATCHES if allow_unsigned is None else allow_unsigned
     with zipfile.ZipFile(patch_path, "r") as zf:
         members = _safe_members(zf)
         names = {name for _, name in members}
         if "manifest.json" not in names:
             raise ValueError("Patch manifest is missing")
-        manifest = json.loads(zf.read("manifest.json"))
+        manifest_bytes = zf.read("manifest.json")
+        _check_signature(zf, names, manifest_bytes, public_key_path, allow_unsigned)
+        manifest = json.loads(manifest_bytes)
         if manifest.get("format") != 2:
             raise ValueError("Unsupported patch format")
         if not isinstance(manifest.get("version"), str) or not manifest["version"].strip():
@@ -54,6 +81,12 @@ def validate_patch(patch_path: str | Path, expected_backend: str = VECTOR_BACKEN
             raise ValueError("Patch vector backend does not match this installation")
         if manifest.get("embedding_model") != expected_embedding_model:
             raise ValueError("Patch embedding model does not match this installation")
+        profile = manifest.get("embedding_profile")
+        expected_profile = embedding_profile(expected_embedding_model)
+        if profile is not None and any(
+            profile.get(k) != expected_profile[k] for k in ("query_prefix", "document_prefix")
+        ):
+            raise ValueError("Patch embedding prefixes do not match this installation")
         entries = manifest.get("files")
         if not isinstance(entries, dict) or not entries:
             raise ValueError("Patch manifest has no file checksums")
@@ -64,7 +97,7 @@ def validate_patch(patch_path: str | Path, expected_backend: str = VECTOR_BACKEN
             if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
                 raise ValueError(f"Invalid SHA-256 checksum for {rel}")
         expected_names = {f"vectorstore/{name}" for name in entries}
-        if names - {"manifest.json"} != expected_names:
+        if names - {"manifest.json", SIGNATURE_FILE} != expected_names:
             raise ValueError("Patch files do not match the manifest")
         for rel, expected_hash in entries.items():
             digest = hashlib.sha256(zf.read(f"vectorstore/{rel}")).hexdigest()
@@ -125,7 +158,7 @@ def apply_patch(patch_path: str | Path, no_backup: bool = False) -> dict:
     try:
         with zipfile.ZipFile(patch_path, "r") as zf:
             for info, name in _safe_members(zf):
-                if name == "manifest.json":
+                if name in ("manifest.json", SIGNATURE_FILE):
                     continue
                 rel = PurePosixPath(name).relative_to("vectorstore")
                 out = stage.joinpath(*rel.parts)

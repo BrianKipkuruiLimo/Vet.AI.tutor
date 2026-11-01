@@ -42,9 +42,8 @@ logger = logging.getLogger(__name__)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from vet_ai_tutor.config import (
-    VECTOR_PATH, EMBEDDING_MODEL, EMBEDDING_BACKEND,
-    CHUNK_SIZE, CHUNK_OVERLAP, VECTOR_BACKEND,
-    WHITELIST_PATH, OFFLINE_ONLY,
+    VECTOR_PATH, CHUNK_SIZE, CHUNK_OVERLAP, VECTOR_BACKEND,
+    WHITELIST_PATH,
 )
 
 # ---------------------------------------------------------------------------
@@ -178,30 +177,9 @@ def create_semantic_documents(staging_doc: dict, source_filename: str):
 # Load embeddings
 # ---------------------------------------------------------------------------
 def load_embeddings():
-    """Load the embedding function (same logic as core.py)."""
-    if EMBEDDING_BACKEND == "ollama":
-        try:
-            from langchain_ollama import OllamaEmbeddings
-            emb = OllamaEmbeddings(model=EMBEDDING_MODEL)
-            emb.embed_query("test")
-            logger.info("Using OllamaEmbeddings: %s", EMBEDDING_MODEL)
-            return emb
-        except Exception as e:
-            logger.warning("OllamaEmbeddings failed: %s", e)
-
-    if OFFLINE_ONLY and EMBEDDING_BACKEND != "huggingface":
-        logger.error("Ollama embeddings unavailable and offline mode is enabled; refusing network fallback.")
-        return None
-
-    try:
-        from langchain_huggingface import HuggingFaceEmbeddings
-        hf_model = EMBEDDING_MODEL if EMBEDDING_BACKEND == "huggingface" else "sentence-transformers/all-MiniLM-L6-v2"
-        emb = HuggingFaceEmbeddings(model_name=hf_model, model_kwargs={"local_files_only": OFFLINE_ONLY})
-        logger.info("Using HuggingFaceEmbeddings: %s", hf_model)
-        return emb
-    except Exception as e:
-        logger.error("No embedding backend available: %s", e)
-        return None
+    """Load the embedding function (same loader and prefixes as the app)."""
+    from vet_ai_tutor.embeddings import load_embeddings as _load
+    return _load()
 
 
 # ---------------------------------------------------------------------------
@@ -250,6 +228,7 @@ def add_to_vectorstore(db, documents, embeddings):
             logger.info("  Embedding batch %d–%d / %d...", i, pct, len(documents))
             db.add_documents(batch)
         logger.info("Added %d documents to ChromaDB (total: %d)", len(documents), db._collection.count())
+        _record_index_profile()
         return db
     else:
         from langchain_community.vectorstores import FAISS
@@ -261,7 +240,19 @@ def add_to_vectorstore(db, documents, embeddings):
         os.makedirs(VECTOR_PATH, exist_ok=True)
         db.save_local(VECTOR_PATH)
         logger.info("Added %d documents to FAISS.", len(documents))
+        _record_index_profile()
         return db
+
+
+def _record_index_profile():
+    """Write index_info.json on first ingest; warn if the index uses another profile."""
+    from vet_ai_tutor.embeddings import check_index_profile, read_index_info, write_index_info
+    if read_index_info(VECTOR_PATH) is None:
+        write_index_info(VECTOR_PATH)
+    else:
+        warning = check_index_profile(VECTOR_PATH)
+        if warning:
+            logger.warning(warning)
 
 
 # ---------------------------------------------------------------------------
@@ -278,7 +269,7 @@ def list_staging_files(status_filter: str = None) -> list[dict]:
         if basename in ("harvest_log.json", "ingest_log.json"):
             continue
         try:
-            with open(fp, "r", encoding="utf-8") as f:
+            with open(fp, encoding="utf-8") as f:
                 doc = json.load(f)
             status = doc.get("status", "unknown")
             if status_filter and status != status_filter:
@@ -304,7 +295,7 @@ def list_staging_files(status_filter: str = None) -> list[dict]:
 
 def approve_file(filepath: str):
     """Mark a staging file as approved for ingestion."""
-    with open(filepath, "r", encoding="utf-8") as f:
+    with open(filepath, encoding="utf-8") as f:
         doc = json.load(f)
     required = ("source_title", "author", "journal", "publication_year", "source_url")
     missing = [key for key in required if not str(doc.get(key, "")).strip()]
@@ -345,7 +336,7 @@ def update_ingest_log(filename: str, species: str, doc_count: int, status: str):
     }
     log = []
     if os.path.exists(INGEST_LOG):
-        with open(INGEST_LOG, "r", encoding="utf-8") as f:
+        with open(INGEST_LOG, encoding="utf-8") as f:
             try:
                 log = json.load(f)
             except json.JSONDecodeError:
@@ -363,7 +354,7 @@ def ingest_file(filepath: str, embeddings, db) -> tuple:
 
     Returns (db, doc_count) — db may be newly created for FAISS.
     """
-    with open(filepath, "r", encoding="utf-8") as f:
+    with open(filepath, encoding="utf-8") as f:
         staging_doc = json.load(f)
 
     filename = os.path.basename(filepath)
@@ -380,6 +371,11 @@ def ingest_file(filepath: str, embeddings, db) -> tuple:
         raise ValueError(f"{filename}: incomplete provenance (missing {missing or ['valid publication_year']})")
     if staging_doc.get("source_tier") not in {"tier_1", "tier_2"}:
         raise ValueError(f"{filename}: only reviewed tier_1 and tier_2 sources can be ingested")
+    if staging_doc.get("injection_warnings") and not staging_doc.get("injection_warnings_reviewed"):
+        raise ValueError(
+            f"{filename}: possible prompt-injection text was flagged. Remove it from the record, "
+            "or set \"injection_warnings_reviewed\": true after checking it is harmless."
+        )
     source_url = str(staging_doc["source_url"])
     if not (source_url.startswith("https://") or source_url.startswith("file://")):
         raise ValueError(f"{filename}: source_url must use HTTPS or file://")
@@ -394,7 +390,7 @@ def ingest_file(filepath: str, embeddings, db) -> tuple:
         sort_keys=True, ensure_ascii=False,
     ).encode("utf-8")).hexdigest()
     try:
-        with open(INGESTED_HASHES, "r", encoding="utf-8") as f:
+        with open(INGESTED_HASHES, encoding="utf-8") as f:
             known_hashes = set(json.load(f))
     except (FileNotFoundError, json.JSONDecodeError):
         known_hashes = set()
@@ -444,7 +440,7 @@ def main():
         candidate = os.path.abspath(os.path.join(STAGING_DIR, os.path.basename(args.show)))
         if os.path.commonpath([candidate, os.path.abspath(STAGING_DIR)]) != os.path.abspath(STAGING_DIR):
             raise ValueError("Review path must be inside the staging directory")
-        with open(candidate, "r", encoding="utf-8") as f:
+        with open(candidate, encoding="utf-8") as f:
             print(json.dumps(json.load(f), indent=2, ensure_ascii=False))
         return
 

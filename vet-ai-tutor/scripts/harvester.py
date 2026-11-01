@@ -17,7 +17,7 @@ Usage:
 
 Prerequisites:
     1. Ollama running:   ollama serve
-    2. LLM model:        ollama pull llama3.2:3b
+    2. LLM model:        ollama pull qwen3:1.7b
     3. pip install requests beautifulsoup4
 """
 
@@ -25,6 +25,7 @@ import os
 import sys
 import json
 import hashlib
+import re
 import argparse
 import logging
 from datetime import datetime, timezone
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 # Ensure project root is on path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from vet_ai_tutor.config import LLM_MODEL  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -52,7 +54,7 @@ def load_whitelist(path: str = WHITELIST_PATH) -> dict:
     """Load the domain whitelist and return a dict mapping domain -> tier."""
     if not os.path.exists(path):
         raise RuntimeError(f"Required source whitelist is missing: {path}")
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         raw = json.load(f)
     domain_tier = {}
     for tier_name in ("tier_1", "tier_2", "tier_3"):
@@ -121,8 +123,9 @@ def scrape_url(url: str) -> str:
     soup = BeautifulSoup(resp.text, "html.parser")
 
     # Remove script, style, nav, footer, header elements
-    for tag in soup(["script", "style", "nav", "footer", "header", "aside", "form"]):
+    for tag in soup(["script", "style", "noscript", "template", "nav", "footer", "header", "aside", "form"]):
         tag.decompose()
+    remove_hidden_elements(soup)
 
     # Try to find the main content area
     main = soup.find("main") or soup.find("article") or soup.find("div", {"id": "content"})
@@ -142,6 +145,47 @@ def scrape_url(url: str) -> str:
 
     logger.info("Extracted %d characters of text.", len(clean_text))
     return clean_text
+
+
+# ---------------------------------------------------------------------------
+# Prompt-injection defences (OWASP LLM01)
+# ---------------------------------------------------------------------------
+_HIDDEN_STYLE_RE = re.compile(
+    r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?![.\d])|opacity\s*:\s*0(?![.\d])",
+    re.IGNORECASE,
+)
+
+# Phrases that address an AI model rather than a veterinary reader.
+_INJECTION_RE = re.compile(
+    r"ignore (?:all |any )?(?:the )?(?:previous|prior|above) (?:instructions|prompts?)"
+    r"|disregard (?:all |the )?(?:previous|prior|above)"
+    r"|(?:you are|act as) (?:now )?(?:an? )?(?:ai|assistant|language model|chatbot)"
+    r"|system prompt|new instructions\s*:|<\s*/?\s*(?:system|context|instructions?)\s*>",
+    re.IGNORECASE,
+)
+
+
+def remove_hidden_elements(soup) -> int:
+    """Drop elements a human reader cannot see; they are a common injection vector."""
+    hidden = [
+        tag for tag in soup.find_all(True)
+        if tag.has_attr("hidden")
+        or str(tag.get("aria-hidden", "")).lower() == "true"
+        or _HIDDEN_STYLE_RE.search(str(tag.get("style", "")))
+    ]
+    for tag in hidden:
+        if not tag.decomposed:
+            tag.decompose()
+    return len(hidden)
+
+
+def find_injection_phrases(text: str) -> list[str]:
+    """Return text snippets that look like instructions aimed at an AI model."""
+    warnings = []
+    for match in _INJECTION_RE.finditer(text or ""):
+        start, end = max(0, match.start() - 60), min(len(text), match.end() + 60)
+        warnings.append(text[start:end].replace("\n", " "))
+    return warnings
 
 
 # ---------------------------------------------------------------------------
@@ -179,10 +223,10 @@ RAW TEXT:
 JSON OUTPUT:"""
 
 
-def extract_structured_data(raw_text: str, species: str, llm_model: str = "llama3.2:3b") -> dict | None:
+def extract_structured_data(raw_text: str, species: str, llm_model: str = LLM_MODEL) -> dict | None:
     """Use Ollama LLM to extract structured veterinary data from raw text."""
     try:
-        from langchain_ollama import OllamaLLM
+        from vet_ai_tutor.llm_adapter import build_llm
     except ImportError:
         logger.error("langchain-ollama not installed. Install: pip install langchain-ollama")
         return None
@@ -191,7 +235,7 @@ def extract_structured_data(raw_text: str, species: str, llm_model: str = "llama
 
     logger.info("Sending text to LLM (%s) for structured extraction...", llm_model)
     try:
-        llm = OllamaLLM(model=llm_model, num_predict=2048, timeout=120, num_ctx=8192)
+        llm = build_llm(llm_model, num_predict=2048, num_ctx=8192, temperature=0.1)
         response = llm.invoke(prompt)
     except Exception as e:
         logger.error("LLM extraction failed: %s", e)
@@ -238,9 +282,16 @@ def save_to_staging(
     filename = f"{species}_{url_hash}_{timestamp}.json"
     filepath = os.path.join(STAGING_DIR, filename)
 
+    injection_warnings = find_injection_phrases(raw_source_text) + find_injection_phrases(
+        json.dumps(structured_data, ensure_ascii=False)
+    )
+    if injection_warnings:
+        logger.warning("Possible prompt-injection text in %s — review before approval.", source_url)
+
     # Build the staging document
     staging_doc = {
         "status": "pending_review",
+        "injection_warnings": injection_warnings,
         "species": species.lower(),
         "category": category.lower(),
         "source_url": source_url,
@@ -276,7 +327,7 @@ def update_harvest_log(url: str, species: str, status: str, filepath: str = ""):
 
     log = []
     if os.path.exists(HARVEST_LOG):
-        with open(HARVEST_LOG, "r", encoding="utf-8") as f:
+        with open(HARVEST_LOG, encoding="utf-8") as f:
             try:
                 log = json.load(f)
             except json.JSONDecodeError:
@@ -295,7 +346,7 @@ def harvest_url(
     url: str,
     species: str,
     category: str = "unknown",
-    llm_model: str = "llama3.2:3b",
+    llm_model: str = LLM_MODEL,
     source_title: str = "",
     author: str = "",
     journal: str = "",
@@ -362,7 +413,7 @@ def main():
         choices=["wild", "domestic", "exotic", "aquatic", "avian", "unknown"],
         help="Animal category.",
     )
-    parser.add_argument("--llm-model", type=str, default="llama3.2:3b", help="Ollama model for extraction.")
+    parser.add_argument("--llm-model", type=str, default=LLM_MODEL, help="Ollama model for extraction.")
     parser.add_argument("--source-title", default="", help="Title of the cited source.")
     parser.add_argument("--author", default="", help="Source author(s); verify before approval.")
     parser.add_argument("--journal", default="", help="Journal or publisher.")
@@ -376,7 +427,7 @@ def main():
     if args.url:
         urls.append(args.url)
     if args.url_file:
-        with open(args.url_file, "r") as f:
+        with open(args.url_file) as f:
             urls.extend(line.strip() for line in f if line.strip() and not line.startswith("#"))
 
     success = 0
@@ -392,7 +443,7 @@ def main():
     print(f"\n{'='*50}")
     print(f"Harvesting complete: {success} succeeded, {failed} failed")
     print(f"Staged files are in: {os.path.abspath(STAGING_DIR)}")
-    print(f"Review them, then run: python scripts/ingest_staged.py")
+    print("Review them, then run: python scripts/ingest_staged.py")
     print(f"{'='*50}")
 
 
