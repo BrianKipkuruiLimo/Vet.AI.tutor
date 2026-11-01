@@ -5,7 +5,6 @@ Build on a connected staging machine with the target Python/platform and the
 approved Ollama models already installed. The resulting ZIP can be moved by USB.
 """
 import argparse
-import os
 import shutil
 import subprocess
 import sys
@@ -16,14 +15,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APP_ITEMS = ("requirements.txt", "vet_ai_tutor", "static", "scripts")
 sys.path.insert(0, str(ROOT))
-from vet_ai_tutor.config import VECTOR_BACKEND, EMBEDDING_MODEL, LLM_MODEL, PATCH_PUBLIC_KEY_PATH, project_path
+from vet_ai_tutor.config import (
+    VECTOR_BACKEND, VECTOR_PATH, EMBEDDING_MODEL, LLM_MODEL, PATCH_PUBLIC_KEY_PATH, project_path,
+)
 
 
 def build(output: str, model_store: str, ollama_installer: str):
     model_store = Path(model_store).expanduser().resolve()
     installer = Path(ollama_installer).expanduser().resolve()
-    index = Path(os.environ.get("VET_VECTOR_PATH", "data/chroma_db"))
-    index = index if index.is_absolute() else ROOT / index
+    index = Path(project_path(VECTOR_PATH))
     if not model_store.is_dir() or not any(model_store.rglob("*")):
         raise ValueError("Provide a populated Ollama models directory")
     if not installer.is_file():

@@ -35,10 +35,12 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from vet_ai_tutor.config import (
-    ADMIN_TOKEN, API_CORS_ORIGINS, API_HOST, API_PORT, EMBEDDING_BACKEND,
+    ADMIN_TOKEN, API_CORS_ORIGINS, API_HOST, API_PORT, API_RELOAD, EMBEDDING_BACKEND,
+    MAX_PATCH_UPLOAD_BYTES,
     EMBEDDING_MODEL, LLM_MODEL, MAX_QUESTION_CHARS, RATE_LIMIT_PER_MINUTE,
     RETRIEVER_K, STAGING_DIR, VECTOR_BACKEND, VECTOR_PATH, project_path,
 )
+from vet_ai_tutor.observability import configure_logging, metrics, request_id_var
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +78,7 @@ def _init_tutor():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Start in degraded mode instead of crashing, so /health can explain why."""
+    configure_logging()
     logger.info("Starting Vet AI Tutor API...")
     try:
         await run_in_threadpool(_init_tutor)
@@ -178,6 +181,7 @@ async def request_middleware(request: Request, call_next):
     """Add request ID, enforce the rate limit, measure timing, catch errors."""
     request_id = str(uuid.uuid4())[:8]
     request.state.request_id = request_id
+    request_id_var.set(request_id)  # attached to every log line of this request
     t0 = time.time()
 
     if request.url.path in _RATE_LIMITED_PATHS and request.method == "POST":
@@ -197,8 +201,13 @@ async def request_middleware(request: Request, call_next):
     response.headers["X-Request-ID"] = request_id
     response.headers["X-Response-Time"] = f"{elapsed:.3f}s"
     if not request.url.path.startswith("/static"):
-        logger.info("[%s] %s %s → %d (%.2fs)", request_id, request.method,
-                    request.url.path, response.status_code, elapsed)
+        # A streamed answer is still being generated here; its timing is in the "question" line.
+        streamed = response.headers.get("content-type", "").startswith("text/event-stream")
+        logger.info("%s %s → %d (%s%.2fs)", request.method, request.url.path, response.status_code,
+                    "stream started in " if streamed else "", elapsed,
+                    extra={"event": "request", "method": request.method, "path": request.url.path,
+                           "status": response.status_code, "seconds": round(elapsed, 4),
+                           "streamed": streamed})
     return response
 
 
@@ -280,6 +289,7 @@ class HealthResponse(BaseModel):
     active_sessions: int = 0
     uptime_seconds: Optional[float] = None
     warning: Optional[str] = None
+    performance: dict = Field(default_factory=dict, description="Median seconds per stage")
 
 
 def _source_entry(d) -> dict:
@@ -328,7 +338,16 @@ async def health():
         active_sessions=tutor.session_count if tutor else 0,
         uptime_seconds=round(time.time() - start, 1) if start else None,
         warning=_state["init_error"] or (tutor.index_warning if tutor else None),
+        performance=_performance_summary(),
     )
+
+
+def _performance_summary() -> dict:
+    """Small public summary; the full breakdown is on /dev/metrics."""
+    summary = metrics.summary()
+    medians = {name: s["p50"] for name, s in summary["stages"].items()
+               if name in ("total_seconds", "first_token", "generation", "tokens_per_second")}
+    return {"questions": summary["questions"], "median": medians} if summary["questions"] else {}
 
 
 # Question endpoints are plain `def`: FastAPI runs them in a worker thread, so
@@ -538,6 +557,12 @@ def dev_health(_auth=Depends(require_admin)):
     }
 
 
+@app.get("/dev/metrics", tags=["developer"], dependencies=[Depends(require_admin)])
+def dev_metrics():
+    """Per-stage timings (median, 95th percentile, max) over recent questions."""
+    return metrics.summary()
+
+
 @app.post("/dev/cache/clear", tags=["developer"], dependencies=[Depends(require_admin)])
 def clear_cache(tutor=Depends(get_tutor)):
     """Drop all cached answers (e.g. after changing prompts)."""
@@ -566,7 +591,7 @@ async def update_knowledge(patch: UploadFile = File(...)):
     """Verify, validate and atomically apply a signed knowledge patch."""
     from scripts.apply_data_patch import apply_patch
 
-    limit = int(os.environ.get("VET_MAX_PATCH_UPLOAD_BYTES", str(8 * 1024**3)))
+    limit = MAX_PATCH_UPLOAD_BYTES
     temp_path = None
     applied = None
     try:
@@ -603,13 +628,10 @@ async def update_knowledge(patch: UploadFile = File(...)):
 if __name__ == "__main__":
     import uvicorn
 
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    )
+    configure_logging()
     uvicorn.run(
         "vet_ai_tutor.api:app",
         host=API_HOST,
         port=API_PORT,
-        reload=os.environ.get("VET_API_RELOAD", "0") == "1",
+        reload=API_RELOAD,
     )

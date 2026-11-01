@@ -205,6 +205,7 @@ On the offline machine, extract the archive, run `./install_offline.sh`, and sta
 | POST | `/quiz/check` | `{id, choice}` → correct option, explanation, source |
 | GET | `/quiz/topics` | Documents with quiz questions, with counts |
 | GET | `/dev/staging`, `/dev/health` | Developer status (`X-Admin-Token` required) |
+| GET | `/dev/metrics` | Per-stage timing statistics (`X-Admin-Token` required) |
 | POST | `/dev/cache/clear` | Clear cached answers (`X-Admin-Token` required) |
 | POST | `/knowledge/update` | Apply a signed patch (`X-Admin-Token` required) |
 
@@ -302,7 +303,16 @@ The published bank is stored inside the index directory. It ships with signed kn
 
 ## Configuration
 
-All settings are in `vet_ai_tutor/config.py` and can be overridden with `VET_`-prefixed environment variables. The ones you're most likely to change:
+Every setting is a typed field in `vet_ai_tutor/config.py`. Set it with a `VET_`-prefixed environment variable, or in a `.env` file in the project root; environment variables win. To start a `.env` file, copy the documented template, which lists all settings at their defaults:
+
+```bash
+cp .env.example .env                    # then uncomment what you change
+python -m vet_ai_tutor.config           # show every setting and where its value came from
+```
+
+An invalid value stops startup with a message that names the variable, for example `VET_RETRIEVER_K: Input should be less than or equal to 50`. A misspelled name is reported instead of being silently ignored: `Unknown setting VET_LLM_MODLE is ignored — did you mean VET_LLM_MODEL?`. `.env` is gitignored because it may hold `VET_ADMIN_TOKEN`; regenerate the template with `python -m vet_ai_tutor.config --env-example > .env.example` after adding a setting.
+
+The settings you're most likely to change:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -317,5 +327,19 @@ All settings are in `vet_ai_tutor/config.py` and can be overridden with `VET_`-p
 | `VET_USE_RERANKER` | `0` | Cross-encoder re-ranking (needs `sentence-transformers` and a cached model) |
 | `VET_OCR_MIN_CONFIDENCE` | `70` | Minimum Tesseract confidence for an OCR'd page to be indexed |
 | `VET_INGEST_CACHE_DIR` | `data/cache` | OCR text, converted legacy files and the embedding cache |
+| `VET_LOG_FORMAT` / `VET_LOG_LEVEL` | `text` / `INFO` | `json` writes one JSON object per log line |
 
 The vector backend is Chroma; FAISS remains available as a legacy fallback.
+
+## Performance and logs
+
+Every answered question writes one summary line showing where the time went:
+
+```
+question done in 43.2s | retrieval 0.43s (vector 0.43, bm25 0.00, fusion 0.00, rerank 0.00)
+  | first token 37.4s (prompt processing 37.0s) | generation 42.8s, 8.1 tok/s
+```
+
+On the reference laptop almost all of the wait is **prompt processing**: the model reading the retrieved passages before it writes. Retrieval takes under half a second. To make answers faster, send less context, for example `VET_RETRIEVER_K=3` or smaller chunks, and confirm with the retrieval evaluation that quality holds.
+
+Every log line carries the request ID (also returned in the `X-Request-ID` header), so one question can be followed through the log. With `VET_LOG_FORMAT=json`, lines can be filtered with `jq`, for example `jq 'select(.event == "question") | .stages'`. `GET /dev/metrics` (admin token) returns the median, 95th percentile and maximum of each stage over the last 500 questions, plus the cache hit rate; `/health` includes the medians.

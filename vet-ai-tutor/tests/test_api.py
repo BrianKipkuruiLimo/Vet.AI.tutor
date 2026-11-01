@@ -142,3 +142,17 @@ def test_cors_does_not_allow_arbitrary_origins(client):
         "Origin": "https://evil.example", "Access-Control-Request-Method": "POST",
     })
     assert res.headers.get("access-control-allow-origin") != "https://evil.example"
+
+
+def test_dev_metrics_requires_token_and_reports_stages(client, monkeypatch):
+    from vet_ai_tutor.observability import metrics
+    metrics.reset()
+    monkeypatch.setattr(api, "ADMIN_TOKEN", "correct-token")
+    assert client.get("/dev/metrics").status_code == 401
+    client.post("/ask", json={"question": "What is milk fever?"})
+    body = client.get("/dev/metrics", headers={"X-Admin-Token": "correct-token"}).json()
+    assert body["questions"] == 1
+    assert {"vector_search", "generation", "total_seconds"} <= set(body["stages"])
+    assert body["stages"]["generation"]["p50"] >= 0
+    health = client.get("/health").json()
+    assert health["performance"]["questions"] == 1 and "total_seconds" in health["performance"]["median"]

@@ -6,6 +6,8 @@ import hashlib
 import threading
 from typing import Any, List, Tuple, Optional
 from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import numpy as np
 
@@ -13,8 +15,10 @@ from vet_ai_tutor.config import (
     VECTOR_PATH, EMBEDDING_MODEL, EMBEDDING_BACKEND,
     RETRIEVER_K, MAX_HISTORY, VECTOR_BACKEND,
     RETRIEVAL_CANDIDATES, RRF_K, MAX_SESSIONS, SESSION_TTL,
+    CACHE_MAX, CACHE_TTL, USE_RERANKER,
 )
 from vet_ai_tutor.embeddings import check_index_profile, load_embeddings
+from vet_ai_tutor.observability import StageTimer, record_question
 
 logger = logging.getLogger(__name__)
 
@@ -22,8 +26,8 @@ logger = logging.getLogger(__name__)
 # LRU Cache for query results — avoids redundant LLM calls for repeated
 # questions. Thread-safe via lock. TTL prevents stale answers.
 # ---------------------------------------------------------------------------
-_CACHE_MAX = int(os.environ.get("VET_CACHE_MAX", "128"))
-_CACHE_TTL = int(os.environ.get("VET_CACHE_TTL", "3600"))  # seconds
+_CACHE_MAX = CACHE_MAX
+_CACHE_TTL = CACHE_TTL  # seconds
 
 
 class _QueryCache:
@@ -85,6 +89,20 @@ class _QueryCache:
 
 DEFAULT_SESSION = "default"
 
+# Timer for the retrieval stages of the question being prepared. Set and reset
+# within one _prepare() call, so it is safe in threads and generators.
+_active_timer: ContextVar[Optional[StageTimer]] = ContextVar("active_timer", default=None)
+
+
+@contextmanager
+def _stage(name: str):
+    timer = _active_timer.get()
+    if timer is None:
+        yield
+        return
+    with timer.stage(name):
+        yield
+
 
 class _SessionStore:
     """Per-client conversation histories with LRU eviction and idle expiry.
@@ -125,7 +143,7 @@ class _SessionStore:
 # time. Enable by setting VET_USE_RERANKER=1 in environment.
 # ---------------------------------------------------------------------------
 _reranker = None
-if os.environ.get("VET_USE_RERANKER", "0") == "1":
+if USE_RERANKER:
     try:
         # pyrefly: ignore [missing-import]
         from sentence_transformers import CrossEncoder
@@ -429,7 +447,7 @@ class Tutor:
         with self._history_lock:
             return list(self._sessions.history(session_id))
 
-    def _prepare(self, question: str, k: int, session_id: str):
+    def _prepare(self, question: str, k: int, session_id: str, timer: StageTimer):
         """Shared retrieval step for ask()/ask_stream().
 
         Returns (retrieval_query, docs, prompt, cached) where `cached` is an
@@ -437,13 +455,23 @@ class Tutor:
         """
         prior = self._prior_history(session_id)
         retrieval_query = self._enrich_query(question, prior)
-        cached = self._cache.get(question, k, retrieval_query)
+        timer.values["followup_expanded"] = retrieval_query != question
+        with timer.stage("cache_lookup"):
+            cached = self._cache.get(question, k, retrieval_query)
+        timer.values["cache_hit"] = bool(cached)
         if cached:
             logger.debug("Cache hit for: %s", question[:60])
             return retrieval_query, cached[1], None, cached
-        docs = self._hybrid_retrieve(retrieval_query, k)
-        context, _ = self._build_context(docs)
-        return retrieval_query, docs, self._build_prompt(question, context, prior), None
+        token = _active_timer.set(timer)
+        try:
+            docs = self._hybrid_retrieve(retrieval_query, k)
+        finally:
+            _active_timer.reset(token)
+        with timer.stage("prompt"):
+            context, _ = self._build_context(docs)
+            prompt = self._build_prompt(question, context, prior)
+        timer.values["docs"] = len(docs)
+        return retrieval_query, docs, prompt, None
 
     # ------------------------------------------------------------------
     # Retrieval
@@ -472,15 +500,16 @@ class Tutor:
         pathogen species) that embeddings often miss.
         """
         pool = max(k, RETRIEVAL_CANDIDATES)
-        t0 = time.time()
-        vector_docs = self._vector_search(question, pool)
-        bm25_docs = self._bm25_search(question, pool)
-        merged = _rrf_merge([vector_docs, bm25_docs]) if bm25_docs else list(vector_docs)
-        result = self._rerank(question, merged, k)
-        logger.debug(
-            "Retrieval: %d vector + %d bm25 = %d fused → %d results in %.2fs",
-            len(vector_docs), len(bm25_docs), len(merged), len(result), time.time() - t0,
-        )
+        with _stage("vector_search"):
+            vector_docs = self._vector_search(question, pool)
+        with _stage("bm25_search"):
+            bm25_docs = self._bm25_search(question, pool)
+        with _stage("fusion"):
+            merged = _rrf_merge([vector_docs, bm25_docs]) if bm25_docs else list(vector_docs)
+        with _stage("rerank"):
+            result = self._rerank(question, merged, k)
+        logger.debug("Retrieval: %d vector + %d bm25 = %d fused → %d results",
+                     len(vector_docs), len(bm25_docs), len(merged), len(result))
         return result
 
     def _rerank(self, question: str, docs: List, k: int) -> List:
@@ -511,20 +540,18 @@ class Tutor:
                 self._remember(session_id, ("user", question), ("assistant", greeting))
             return greeting, []
 
-        t0 = time.time()
-        retrieval_query, docs, prompt, cached = self._prepare(question, k, session_id)
+        timer = StageTimer()
+        retrieval_query, docs, prompt, cached = self._prepare(question, k, session_id, timer)
         if cached:
             answer = cached[0]
         else:
             if not hasattr(self.llm, "invoke"):
                 raise RuntimeError("LLM must expose an `invoke(prompt)` method")
-            answer = self.llm.invoke(prompt)
-            logger.info(
-                "ask() completed: %.1fs | docs=%d | answer_len=%d | q='%s'",
-                time.time() - t0, len(docs), len(answer), question[:60],
-            )
+            with timer.stage("generation"):
+                answer = self.llm.invoke(prompt)
             if docs:  # answers without context depend on chat history; don't cache
                 self._cache.put(question, k, answer, docs, retrieval_query)
+        record_question(timer, logger, mode="ask", answer_chars=len(answer))
 
         if remember:
             self._remember(session_id, ("user", question), ("assistant", answer))
@@ -544,23 +571,35 @@ class Tutor:
             yield greeting, []
             return
 
-        t0 = time.time()
-        retrieval_query, docs, prompt, cached = self._prepare(question, k, session_id)
+        timer = StageTimer()
+        waiting = 0.0  # time spent waiting for the client between chunks
+        retrieval_query, docs, prompt, cached = self._prepare(question, k, session_id, timer)
         if cached:
             answer_text = cached[0]
             yield answer_text, docs
         else:
-            full_answer = []
+            full_answer: List[str] = []
+            generation_started = time.perf_counter()
             for token in self.llm.stream(prompt):
+                if not full_answer:
+                    timer.values["first_token"] = round(timer.since_start(), 3)
+                    # Before the first token the model is reading the prompt (passages).
+                    timer.add("prompt_processing", time.perf_counter() - generation_started)
                 full_answer.append(str(token))
+                paused = time.perf_counter()
                 yield str(token), docs
+                waiting += time.perf_counter() - paused
+            generation = time.perf_counter() - generation_started - waiting
+            timer.add("generation", generation)
+            # Writing speed after the first token; Ollama streams about one token per chunk.
+            writing = generation - timer.stages.get("prompt_processing", 0.0)
+            if writing > 0 and len(full_answer) > 1:
+                timer.values["tokens_per_second"] = round((len(full_answer) - 1) / writing, 1)
             answer_text = "".join(full_answer)
-            logger.info(
-                "ask_stream() completed: %.1fs | docs=%d | answer_len=%d | q='%s'",
-                time.time() - t0, len(docs), len(answer_text), question[:60],
-            )
             if docs:
                 self._cache.put(question, k, answer_text, docs, retrieval_query)
+        timer.values["total_seconds"] = round(timer.since_start() - waiting, 3)
+        record_question(timer, logger, mode="stream", answer_chars=len(answer_text))
 
         if remember:
             self._remember(session_id, ("user", question), ("assistant", answer_text))

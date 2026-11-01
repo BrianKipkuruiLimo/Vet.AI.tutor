@@ -30,17 +30,20 @@ from typing import List
 
 from langchain_core.documents import Document
 
-from vet_ai_tutor.config import SKIP_EXTENSIONS, SUPPORTED_EXTENSIONS, project_path
+from vet_ai_tutor.config import (
+    INGEST_CACHE_DIR, OCR_MIN_CONFIDENCE as _OCR_MIN_CONFIDENCE,
+    SKIP_EXTENSIONS, SUPPORTED_EXTENSIONS, project_path,
+)
 
 # A page with less text than this is treated as having no text layer.
 MIN_PAGE_CHARS = 30
 # A PDF is reported as scanned when at least this share of pages is empty.
 SCANNED_PAGE_RATIO = 0.5
 
-CACHE_DIR = os.environ.get("VET_INGEST_CACHE_DIR", "data/cache")
+CACHE_DIR = INGEST_CACHE_DIR
 # Mean Tesseract word confidence (0-100) an OCR'd page needs to be indexed.
 # Handwriting typically scores well below this and produces gibberish.
-OCR_MIN_CONFIDENCE = float(os.environ.get("VET_OCR_MIN_CONFIDENCE", "70"))
+OCR_MIN_CONFIDENCE = _OCR_MIN_CONFIDENCE
 
 
 class UnsupportedDocument(ValueError):

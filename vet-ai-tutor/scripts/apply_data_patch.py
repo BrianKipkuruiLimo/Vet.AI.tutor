@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 import re
 import shutil
 import sys
@@ -16,13 +15,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 from vet_ai_tutor.config import (
     VECTOR_PATH, VECTOR_BACKEND, BACKUPS_DIR, EMBEDDING_MODEL,
-    PATCH_PUBLIC_KEY_PATH, ALLOW_UNSIGNED_PATCHES, project_path,
+    PATCH_PUBLIC_KEY_PATH, ALLOW_UNSIGNED_PATCHES, MAX_PATCH_BYTES, project_path,
 )
 from vet_ai_tutor.embeddings import embedding_profile
 from vet_ai_tutor.signing import SIGNATURE_FILE, verify
 
 UPDATE_LOG = PROJECT_ROOT / "data" / "update_log.json"
-MAX_PATCH_BYTES = int(os.environ.get("VET_MAX_PATCH_BYTES", str(20 * 1024**3)))
 
 
 def _safe_members(zf: zipfile.ZipFile) -> list[tuple[zipfile.ZipInfo, str]]:

@@ -54,3 +54,6 @@ data/source_metadata.draft.json
 data/update_log.json
 archive/
 data/cache/
+
+# Local settings (may contain VET_ADMIN_TOKEN)
+.env
