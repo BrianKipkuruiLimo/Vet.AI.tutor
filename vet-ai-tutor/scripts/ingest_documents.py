@@ -40,7 +40,8 @@ logger = logging.getLogger(__name__)
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from vet_ai_tutor.config import LLM_MODEL, SKIP_EXTENSIONS, SUPPORTED_EXTENSIONS
+from vet_ai_tutor.config import LLM_MODEL  # noqa: E402
+from vet_ai_tutor.ingestion.loaders import is_supported, load_file  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -50,156 +51,25 @@ STAGING_DIR = os.path.join(PROJECT_ROOT, "data", "staging")
 
 
 # ---------------------------------------------------------------------------
-# Document loaders
+# Document loading (shared loaders: PDF, PPTX, DOCX, legacy Office, text, CSV)
 # ---------------------------------------------------------------------------
 def load_document(filepath: str) -> list[dict]:
     """Load a document file and return a list of {text, metadata} dicts.
 
-    Each dict represents a logical section (page, slide, etc.).
+    Each dict represents a logical section (page, slide, row, etc.).
     """
-    ext = os.path.splitext(filepath.lower())[1]
-
-    if ext in SKIP_EXTENSIONS:
-        logger.warning("Skipping unsupported file type: %s", ext)
+    if not is_supported(filepath):
+        logger.warning("Unsupported file type: %s", filepath)
         return []
-
-    if ext not in SUPPORTED_EXTENSIONS:
-        logger.warning("Unsupported extension %s for %s", ext, filepath)
-        return []
-
-    kind = SUPPORTED_EXTENSIONS[ext]
-    filename = os.path.basename(filepath)
-
     try:
-        if kind == "pdf":
-            return _load_pdf(filepath, filename)
-        elif kind == "docx":
-            return _load_docx(filepath, filename)
-        elif kind in ("pptx", "ppt"):
-            return _load_pptx(filepath, filename)
-        elif kind == "txt":
-            return _load_txt(filepath, filename)
-        elif kind == "doc":
-            return _load_docx(filepath, filename)
-        elif kind in ("csv", "xlsx"):
-            return _load_spreadsheet(filepath, filename)
+        loaded = load_file(filepath)
     except Exception as e:
         logger.error("Failed to load %s: %s", filepath, e)
         return []
-
-    return []
-
-
-def _load_pdf(filepath: str, filename: str) -> list[dict]:
-    """Load PDF and return pages as sections."""
-    try:
-        from langchain_community.document_loaders import PyPDFLoader
-    except ImportError:
-        logger.error("pypdf not installed. Install: pip install pypdf")
-        return []
-
-    loader = PyPDFLoader(filepath)
-    pages = loader.load()
-    sections = []
-    for i, page in enumerate(pages):
-        text = (page.page_content or "").strip()
-        if len(text) < 20:
-            continue
-        sections.append({
-            "text": text,
-            "metadata": {"page": i + 1, "source": filename},
-        })
-    logger.info("Loaded %s: %d pages with content", filename, len(sections))
-    return sections
-
-
-def _load_docx(filepath: str, filename: str) -> list[dict]:
-    """Load Word document."""
-    try:
-        from langchain_community.document_loaders import Docx2txtLoader
-    except ImportError:
-        logger.error("docx2txt not installed. Install: pip install docx2txt")
-        return []
-
-    loader = Docx2txtLoader(filepath)
-    docs = loader.load()
-    sections = []
-    for doc in docs:
-        text = (doc.page_content or "").strip()
-        if len(text) < 20:
-            continue
-        sections.append({
-            "text": text,
-            "metadata": {"source": filename},
-        })
-    return sections
-
-
-def _load_pptx(filepath: str, filename: str) -> list[dict]:
-    """Load PowerPoint file."""
-    try:
-        from pptx import Presentation
-    except ImportError:
-        logger.error("python-pptx not installed. Install: pip install python-pptx")
-        return []
-
-    prs = Presentation(filepath)
-    sections = []
-    for slide_num, slide in enumerate(prs.slides, 1):
-        parts = []
-        for shape in slide.shapes:
-            if hasattr(shape, "text") and shape.text.strip():
-                parts.append(shape.text.strip())
-        if parts:
-            sections.append({
-                "text": "\n".join(parts),
-                "metadata": {"slide": slide_num, "source": filename},
-            })
-    return sections
-
-
-def _load_txt(filepath: str, filename: str) -> list[dict]:
-    """Load plain text file."""
-    with open(filepath, encoding="utf-8", errors="replace") as f:
-        text = f.read().strip()
-    if len(text) < 20:
-        return []
-    return [{"text": text, "metadata": {"source": filename}}]
-
-
-def _load_spreadsheet(filepath: str, filename: str) -> list[dict]:
-    """Load CSV or Excel file and return rows as sections."""
-    try:
-        import pandas as pd
-    except ImportError:
-        logger.error("pandas not installed. Install: pip install pandas openpyxl")
-        return []
-
-    try:
-        if filepath.lower().endswith(".csv"):
-            df = pd.read_csv(filepath)
-        else:
-            df = pd.read_excel(filepath)
-    except Exception as e:
-        logger.error("Failed to read spreadsheet %s: %s", filename, e)
-        return []
-
-    sections = []
-    # Fill NA to prevent empty strings or nan showing up
-    df = df.fillna("")
-
-    # Process each row into a text summary
-    for i, row in df.iterrows():
-        row_dict = row.to_dict()
-        # Convert dictionary to a readable text format: Column: Value
-        row_text = "\\n".join([f"{str(k)}: {str(v)}" for k, v in row_dict.items() if str(v).strip()])
-        if len(row_text) < 10:
-            continue
-        sections.append({
-            "text": row_text,
-            "metadata": {"row": i + 1, "source": filename},
-        })
-    logger.info("Loaded %s: %d rows with content", filename, len(sections))
+    if loaded.needs_ocr:
+        logger.warning("%s looks scanned; run scripts/ocr_scanned_pdfs.py --file it first.", filepath)
+    sections = [{"text": d.page_content, "metadata": dict(d.metadata)} for d in loaded.documents]
+    logger.info("Loaded %s: %d sections with content", os.path.basename(filepath), len(sections))
     return sections
 
 
@@ -489,8 +359,7 @@ def main():
     if args.folder:
         for root, _, filenames in os.walk(args.folder):
             for fn in sorted(filenames):
-                ext = os.path.splitext(fn.lower())[1]
-                if ext in SUPPORTED_EXTENSIONS and ext not in SKIP_EXTENSIONS:
+                if is_supported(fn):
                     files.append(os.path.join(root, fn))
 
     total_staged = 0

@@ -42,43 +42,12 @@ from vet_ai_tutor.config import LLM_MODEL  # noqa: E402
 # Paths
 # ---------------------------------------------------------------------------
 PROJECT_ROOT = os.path.join(os.path.dirname(__file__), "..")
-WHITELIST_PATH = os.path.join(PROJECT_ROOT, "data", "whitelist.json")
 STAGING_DIR = os.path.join(PROJECT_ROOT, "data", "staging")
 HARVEST_LOG = os.path.join(PROJECT_ROOT, "data", "staging", "harvest_log.json")
 
 
-# ---------------------------------------------------------------------------
-# Whitelist loader
-# ---------------------------------------------------------------------------
-def load_whitelist(path: str = WHITELIST_PATH) -> dict:
-    """Load the domain whitelist and return a dict mapping domain -> tier."""
-    if not os.path.exists(path):
-        raise RuntimeError(f"Required source whitelist is missing: {path}")
-    with open(path, encoding="utf-8") as f:
-        raw = json.load(f)
-    domain_tier = {}
-    for tier_name in ("tier_1", "tier_2", "tier_3"):
-        tier = raw.get(tier_name, {})
-        for domain in tier.get("domains", []):
-            domain_tier[domain.lower().strip().strip(".")] = tier_name
-    if not domain_tier:
-        raise RuntimeError(f"Source whitelist contains no approved domains: {path}")
-    return domain_tier
-
-
-def check_domain(url: str, whitelist: dict) -> str | None:
-    """Return the tier of the URL's domain, or None if not whitelisted."""
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or not parsed.hostname:
-        return None
-    hostname = parsed.hostname or ""
-    # Check exact match and parent domain (e.g., sub.vet.cornell.edu → vet.cornell.edu)
-    parts = hostname.lower().split(".")
-    for i in range(len(parts)):
-        candidate = ".".join(parts[i:])
-        if candidate in whitelist:
-            return whitelist[candidate]
-    return None
+# Whitelist checks live in the ingestion package; re-exported for callers and tests.
+from vet_ai_tutor.ingestion.provenance import check_domain, load_whitelist  # noqa: E402,F401
 
 
 # ---------------------------------------------------------------------------

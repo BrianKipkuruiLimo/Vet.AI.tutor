@@ -29,6 +29,7 @@ from vet_ai_tutor.config import (  # noqa: E402
 )
 
 _YEAR_RE = re.compile(r"(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)")
+_OFFICE_PREFIX_RE = re.compile(r"^Microsoft (?:PowerPoint|Word|Excel) - ", re.IGNORECASE)
 _DR_RE = re.compile(r"\b(?:Dr|Prof)\.?\s+[A-Z][\w.]*(?:\s+[A-Z][\w.]*)?")
 
 
@@ -45,10 +46,14 @@ def _document_properties(path: Path) -> dict:
     props = {}
     try:
         if ext == ".pdf":
-            from pypdf import PdfReader
-            info = PdfReader(str(path)).metadata or {}
-            props = {"title": info.get("/Title"), "author": info.get("/Author"),
-                     "year": str(info.get("/CreationDate", ""))[2:6]}
+            import pypdfium2 as pdfium
+            pdf = pdfium.PdfDocument(str(path))
+            try:
+                info = pdf.get_metadata_dict()
+            finally:
+                pdf.close()
+            props = {"title": info.get("Title"), "author": info.get("Author"),
+                     "year": str(info.get("CreationDate", ""))[2:6]}
         elif ext == ".docx":
             from docx import Document
             core = Document(str(path)).core_properties
@@ -69,7 +74,8 @@ def draft_entry(path: Path, rel: str, course: str, default_author: str) -> dict:
     filename_year = _YEAR_RE.findall(path.stem)
     filename_author = _DR_RE.search(path.stem)
     # Office tools often stamp generic titles/authors such as "PowerPoint Presentation" or "user".
-    title = props.get("title", "")
+    # "Print to PDF" from Office prefixes the app name: "Microsoft PowerPoint - HERNIAS ..."
+    title = _OFFICE_PREFIX_RE.sub("", props.get("title", "")).strip()
     if not title or title.lower() in {"powerpoint presentation", "untitled", "microsoft word"}:
         title = _clean_title(path.stem)
     author = (filename_author.group(0) if filename_author else "") or props.get("author", "")
