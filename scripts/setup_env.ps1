@@ -33,4 +33,4 @@ Write-Host "Installing project requirements into venv (this may take several min
 & $python -m pip install --require-hashes -r requirements.txt
 
 Write-Host "Setup complete. To activate the venv in PowerShell run:`n  .\.venv\Scripts\Activate.ps1"
-Write-Host "Then run: ollama pull qwen3:1.7b; ollama pull nomic-embed-text; python -m vet_ai_tutor.api"
+Write-Host "Then run: ollama pull qwen2.5:0.5b; ollama pull nomic-embed-text; python -m vet_ai_tutor.api"

@@ -12,7 +12,7 @@ The defaults are tuned for a modest laptop CPU with no GPU. Reference machine:
 | RAM | 16 GB (about 7 GB free while running) |
 | GPU | Intel HD 620 integrated, not used by Ollama |
 
-On that machine, with the default **`qwen3:1.7b`** model (1.4 GB):
+On that machine, with **`qwen3:1.7b`** (1.4 GB, the default before December 2026):
 
 | Measurement | Result |
 |---|---|
@@ -23,20 +23,23 @@ On that machine, with the default **`qwen3:1.7b`** model (1.4 GB):
 
 The app turns off Qwen3's "thinking" mode, which would otherwise add hundreds of hidden tokens to every answer and make CPU replies several times slower.
 
+The default is now **`qwen2.5:0.5b`** (0.4 GB). On the same machine, with 5 retrieved passages, it gave a full answer in 16.6 s; `qwen3:1.7b` took 57.3 s. Its answer quality has not yet been checked against the golden question set, so run `scripts/benchmark.py` before relying on it.
+
 | Model | Size | When to use it |
 |---|---|---|
-| `qwen3:1.7b` (default) | 1.4 GB | Best balance on a 2-core CPU; follows citation rules well |
+| `qwen2.5:0.5b` (default) | 0.4 GB | Fastest on a 2-core CPU; answer quality still to be verified |
+| `qwen3:1.7b` | 1.4 GB | Stronger answers, about 3x slower; follows citation rules well |
 | `qwen3:4b` | 2.5 GB | Better answers at about half the speed; needs about 4 GB of free RAM |
 | `qwen3:0.6b` | 0.5 GB | Very old or low-RAM machines; weaker at sticking to the sources |
 
-Switch models with `VET_LLM_MODEL`, for example `VET_LLM_MODEL=qwen3:4b python -m vet_ai_tutor.api`. If answers are cut short, raise `VET_LLM_NUM_PREDICT` (default 256 tokens). If retrieved passages don't fit in the context window, raise `VET_LLM_NUM_CTX` (default 2048). Larger values for either use more RAM and make answers slower.
+Switch models with `VET_LLM_MODEL`, for example `VET_LLM_MODEL=qwen3:4b python -m vet_ai_tutor.api`. If answers are cut short, raise `VET_LLM_NUM_PREDICT` (default 200 tokens). If retrieved passages don't fit in the context window, raise `VET_LLM_NUM_CTX` (default 2048). Larger values for either use more RAM and make answers slower.
 
 ## Quick start
 
 ```bash
 bash scripts/setup_env.sh        # uses uv if installed, otherwise pip
 source .venv/bin/activate
-ollama pull qwen3:1.7b
+ollama pull qwen2.5:0.5b
 ollama pull nomic-embed-text
 python -m vet_ai_tutor.api
 ```
@@ -47,13 +50,82 @@ Or run `bash scripts/start.sh`, which also checks that Ollama and the index are 
 
 Streamlit is used only for the developer dashboard (see below); it is a dev dependency and is not shipped to students.
 
+### Accounts on an offline PC (default)
+
+Offline installs have no email, so an administrator vouches for each account
+(`VET_EMAIL_DELIVERY=local`, the default):
+
+1. Create the first administrator once, on the PC itself. Passwords are typed at
+   a hidden prompt; the script prints an authenticator secret, which you add to
+   any authenticator app (it works without internet). Administrators sign in with
+   their password plus the 6-digit code.
+
+   ```bash
+   python scripts/create_admin.py
+   python scripts/create_admin.py --reset admin            # forgotten admin password
+   python scripts/create_admin.py --reset admin --new-totp # lost authenticator
+   ```
+
+2. Users register in the app. Their account waits until an administrator opens
+   **Pending accounts** (next to *Sign out*) and chooses **Verify**.
+3. A user who forgets their password requests a reset; it appears under
+   **Pending accounts**, where the administrator chooses **Issue reset code** and
+   hands the code over in person. The code works once, for 24 hours.
+
+Verification and reset codes are never returned by the API to the user
+(`VET_DEV_ECHO_TOKENS` is refused in every profile).
+
+### Optional email verification (needs a network)
+
+Email verification is optional and needs an internet connection, so it is not
+part of the offline setup. The app can send it with Python SMTP or Nodemailer.
+To use Nodemailer for account verification and password recovery:
+
+1. Install Node.js 20 or newer and npm.
+2. Install the sidecar dependencies:
+
+   ```bash
+   bash scripts/setup_email_service.sh
+   ```
+
+3. Add these values to `.env`:
+
+   ```env
+   VET_EMAIL_DELIVERY=nodemailer
+   VET_ACCOUNT_PUBLIC_URL=http://localhost:8000
+   VET_SMTP_HOST=smtp.gmail.com
+   VET_SMTP_PORT=587
+   VET_SMTP_USERNAME=your-email@gmail.com
+   VET_SMTP_PASSWORD=your-app-password
+   VET_SMTP_FROM=your-email@gmail.com
+   VET_SMTP_STARTTLS=1
+   VET_NODEMAILER_URL=http://127.0.0.1:3001
+   VET_NODEMAILER_TOKEN=replace-with-a-random-secret-of-at-least-32-characters
+   ```
+
+   Generate a secret without exposing it in shell history:
+
+   ```bash
+   python -c "import secrets; print(secrets.token_urlsafe(48))"
+   ```
+
+4. Start the app with `bash scripts/start.sh`. It starts the localhost-only
+   Nodemailer sidecar automatically and stops it when the app exits.
+
+The sidecar accepts connections only from `127.0.0.1` or `localhost` and
+requires the shared token. For Gmail, use a Google App Password rather than the
+account password. Do not commit `.env`, `VET_NODEMAILER_TOKEN`, or
+`VET_SMTP_PASSWORD`.
+
 ## How a question is answered
 
 1. **Short follow-ups are expanded.** A question like "how is it treated?" has the previous question added in front of it before searching.
 2. **Two searches run.** Vector search (`nomic-embed-text`) finds passages with similar meaning. BM25 keyword search finds exact terms such as drug or pathogen names.
 3. **The results are fused** with Reciprocal Rank Fusion, so a strong keyword match is not crowded out by vector results.
-4. **The top `k` passages (default 5) go to the model**, marked as reference text rather than instructions. The model must cite them, or reply "Not found in my knowledge base."
-5. **The answer streams to the browser** as Server-Sent Events. The sources are sent in the same response, so the LLM runs once per question.
+4. **An earlier answer is reused when it is safe.** A reworded version of a question already answered, or a question answered offline by `scripts/prepare_answers.py`, is answered in under a second. Reuse needs the same meaning, the same content words (never a different number), and the same retrieved passages, and the answer passes the live checks again.
+5. **Each passage is cut to the part that matches the question** (`VET_CONTEXT_TOKENS`, default 240 tokens for all passages together). On a laptop CPU, reading the prompt is most of the answer time, so this is the main speed setting. The sources list still shows the whole passages.
+6. **The top `k` passages (default 5) go to the model**, marked as reference text rather than instructions. The model must cite them, or reply "Not found in my knowledge base."
+7. **The answer streams to the browser** as Server-Sent Events. The sources are sent in the same response, so the LLM runs once per question. While the model reads the passages, the page shows the best-matching sentence from the notes, labelled "From your notes", so the wait is not blank.
 
 ## Environments
 
@@ -197,9 +269,63 @@ It then stages the new index beside the active one, keeps a backup, and swaps th
 
 If no public key is installed, patches are refused. For local development only, `VET_ALLOW_UNSIGNED_PATCHES=1` together with `create_data_patch.py --unsigned` skips signing. The API update route also requires `VET_ADMIN_TOKEN`.
 
-## Offline deployment bundle (Linux)
+### Automatic updates over a signed channel
 
-Build on an internet-connected machine with the same Linux architecture and Python version as the target. Install the approved Ollama models, generate the signing key, and download Ollama's offline `.deb` installer first:
+A server can publish a small JSON manifest (`{channel, version, url, sha256, size}`) beside the patch ZIP. Point installs at it with `VET_KNOWLEDGE_SYNC_URL` (the manifest is read from `<url>/knowledge/<channel>/manifest.json`) or `VET_KNOWLEDGE_MANIFEST_URL` for a full URL. Manifest download only verifies the checksum; the ZIP is still signature-checked by the same apply step above. By default the app only logs that a release is available — set `VET_KNOWLEDGE_AUTO_APPLY=1` to install automatically. Machines that never reach the network can import a signed patch by file:
+
+```bash
+python -m vet_ai_tutor.knowledge_sync check
+python -m vet_ai_tutor.knowledge_sync import data/patches/vet_ai_data_patch_v2.1.zip
+```
+
+## Accounts, study records and sync
+
+The app still runs anonymously when no account exists (`VET_AUTH_MODE=auto`): in that mode the first registered account turns sign-in on. Accounts, sessions, quiz attempts, bookmarks and chat live in a local SQLite database (`VET_LOCAL_STATE_DB`), so every feature works offline. Passwords are hashed with Argon2id and sign-in uses an HttpOnly session cookie; administrators additionally need a TOTP code. Roles are `student`, `instructor` and `admin`: students see their own records, instructors only their own classes, admins any student record. Chat history is never shown to staff automatically.
+
+Signed-in users can export their account records as JSON from `GET /account/export`; password hashes, TOTP seeds, and bearer tokens are excluded. Chat-sync preference changes are recorded in the audit log and default to off.
+
+Study records upload through a local outbox only when a **local** account has opted in. Enrollment is per local account, so a shared machine never uploads one student's records under another's device:
+
+```bash
+python -m vet_ai_tutor.sync enroll --identifier alice@example.org --local-user alice
+python -m vet_ai_tutor.sync status
+python -m vet_ai_tutor.sync now          # upload immediately
+python -m vet_ai_tutor.sync unenroll --local-user alice
+```
+
+The app cleans up the account database itself: once a day it deletes expired sessions and sign-in codes, chat history older than `VET_RETENTION_CHAT_DAYS` (180), audit entries older than `VET_RETENTION_AUDIT_DAYS` (365) and outbox rows the sync server acknowledged more than `VET_RETENTION_OUTBOX_DAYS` (30) ago, then compacts the file. Rows still waiting to upload are never deleted. A fresh install without accounts is left untouched.
+
+Each enrollment stores the device token in a separate `0600` file derived from `VET_SYNC_DEVICE_TOKEN_FILE`. Upload failures are retried with backoff and never block questions, quizzes or local history. Set `VET_SYNC_URL` on the client and on the server; chat history is uploaded only when `VET_CHAT_SYNC_OPT_IN=1` or the user enables it explicitly.
+
+## Cloud deployment (Render): online mode, not offline
+
+> **This is an opt-in online mode.** The default `desktop` profile runs fully
+> offline. `VET_DEPLOYMENT_PROFILE=cloud` needs a remote HTTPS Ollama service and
+> SMTP email, so it does not work without a network; the server logs an
+> "ONLINE MODE" warning at startup.
+
+The root `render.yaml` provisions a single Python web service with a persistent
+disk for Chroma, SQLite state, patches, and backups. Create the Render Blueprint,
+seed the disk with the approved index and trusted patch public key, then set the
+prompted `sync: false` values (HTTPS origin, admin token, SMTP credentials, and
+HTTPS Ollama endpoint/key) in Render's environment UI before deploying. The app
+uses Render's `PORT` by default; `VET_API_PORT` overrides it.
+
+The cloud profile requires authentication, secure cookies, explicit HTTPS CORS,
+SMTP, and a protected HTTPS Ollama service. Keep one instance and one worker:
+session context, rate limits, metrics, and caches remain process-local. Do not
+enable autoscaling. See [the operations runbook](docs/OPERATIONS_RUNBOOK.md) for
+initial index/key provisioning, staging checks, backup/restore expectations,
+privacy limitations, and operational gates. A Render disk alone is not a
+backup, and this configuration is not multi-replica ready.
+
+## Offline deployment bundle (Linux x86_64)
+
+Build on an internet-connected machine with the same Linux x86_64 architecture
+and Python version as the target. Windows, macOS, ARM, and cross-architecture
+bundles are not supported by the current builder. Install the approved Ollama
+models, generate the signing key, and download Ollama's offline `.deb` installer
+first:
 
 ```bash
 python scripts/build_offline_bundle.py \
@@ -227,6 +353,13 @@ On the offline machine, extract the archive, run `./install_offline.sh`, and sta
 | GET | `/dev/metrics` | Per-stage timing statistics (`X-Admin-Token` required) |
 | POST | `/dev/cache/clear` | Clear cached answers (`X-Admin-Token` required) |
 | POST | `/knowledge/update` | Apply a signed patch (`X-Admin-Token` required) |
+| POST | `/auth/register`, `/auth/login`, `/auth/logout` | Local account lifecycle (HttpOnly session cookie) |
+| GET | `/auth/me`, `/account/preferences` | Current user and per-user sync preferences |
+| GET | `/records/summary`, `/students/{id}/records` | Own study records; staff need class or admin access |
+| GET/POST | `/bookmarks`, `/classes`, `/admin/*` | Local bookmarks, class management, staff tools |
+| GET | `/sync/status` | Enrollment state and this user's outbox counters |
+| POST | `/sync/now` | Upload this user's pending events immediately |
+| POST | `/sync/enroll`, `/sync/events` | Device enrollment and ingestion (device token, not a cookie) |
 
 Every error response has the same shape: `{"error", "detail", "request_id"}`. Question endpoints are rate-limited per client (`VET_RATE_LIMIT_PER_MINUTE`, default 20) to protect a CPU-bound host. Interactive docs are at `/docs`.
 
@@ -262,18 +395,19 @@ The tests use fakes and generate their own sample documents, so they need neithe
 Measure after every change to chunking, the embedding model or retrieval settings:
 
 ```bash
-python scripts/evaluate_retrieval.py                  # hybrid recall@k and MRR
-python scripts/evaluate_retrieval.py --mode vector    # compare with vector-only
-python scripts/evaluate_retrieval.py --limit 20 --min-recall 0.5   # fails below 50%
+python scripts/evaluate_retrieval.py --split tune      # recall@5/@20 and MRR on reviewed labels
+python scripts/evaluate_retrieval.py --split heldout --repeat 2
+python scripts/evaluate_retrieval.py --mode vector     # compare with vector-only
+python scripts/evaluate_retrieval.py --min-recall 0.5  # gate: exit 1 below 50% recall@5
 ```
 
-A QA item in `data/eval/qa_pairs.json` counts as found when a retrieved chunk comes from its `source` file (and `page` or `slide`, if given). Items without `source` fall back to matching words from the answer, which is much less reliable.
+An item in `data/eval/golden_v2.json` counts as found only when a retrieved chunk comes from one of its reviewed `sources` entries (file, and page when the label gives one). Items without reviewed labels are counted and skipped — there is no answer-word fallback, so unlabelled data cannot produce a misleading score.
 
-To attach sources, someone who knows the material runs:
+To attach labels, someone who knows the material runs:
 
 ```bash
-python scripts/review_qa_sources.py          # pick the passage that answers each question
-python scripts/review_qa_sources.py --add    # write new questions first
+python scripts/review_qa_sources.py --reviewer "Dr. Kirui"
+python scripts/review_qa_sources.py --add --reviewer "Dr. Kirui"   # write new questions first
 ```
 
 For each question the tool shows the reference answer and the top retrieved passages; the reviewer presses 1–9 to choose one, `n` if none is right, `m` to type a source, or `s` to skip. Progress is saved after every answer. Aim for 150–200 questions spread across courses.
@@ -335,8 +469,11 @@ The settings you're most likely to change:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `VET_LLM_MODEL` | `qwen3:1.7b` | Ollama model for answers |
-| `VET_LLM_NUM_CTX` / `VET_LLM_NUM_PREDICT` | `2048` / `256` | Context window and answer length (tokens) |
+| `VET_LLM_MODEL` | `qwen2.5:0.5b` | Ollama model for answers |
+| `VET_LLM_NUM_CTX` / `VET_LLM_NUM_PREDICT` | `2048` / `200` | Context window and answer length (tokens) |
+| `VET_CONTEXT_TOKENS` | `240` | Passage tokens sent to the model; each passage is cut to the part matching the question (`0` sends whole passages) |
+| `VET_SEMANTIC_CACHE_THRESHOLD` | `0.95` | Reuse a checked answer for a reworded question at this similarity (`1` disables) |
+| `VET_PREPARED_ANSWERS_PATH` / `VET_PREPARED_ANSWER_THRESHOLD` | index folder / `0.92` | Answers prepared offline by `scripts/prepare_answers.py`, and the similarity needed to serve one |
 | `VET_LLM_REASONING` | `0` | Qwen3 thinking mode; very slow on CPU |
 | `VET_EMBEDDING_MODEL` | `nomic-embed-text` | Embedding model; changing it requires a rebuild |
 | `VET_RETRIEVER_K` / `VET_RETRIEVAL_CANDIDATES` | `5` / `20` | Passages sent to the model / candidates per search |
@@ -346,6 +483,18 @@ The settings you're most likely to change:
 | `VET_USE_RERANKER` | `0` | Cross-encoder re-ranking (needs `sentence-transformers` and a cached model) |
 | `VET_OCR_MIN_CONFIDENCE` | `70` | Minimum Tesseract confidence for an OCR'd page to be indexed |
 | `VET_INGEST_CACHE_DIR` | `data/cache` | OCR text, converted legacy files and the embedding cache |
+| `VET_LOCAL_STATE_DB` | `data/state/vet_local.db` | Local accounts, sessions, records and outbox |
+| `VET_AUTH_MODE` | `auto` | `off` (anonymous), `auto` (sign-in once an account exists) or `required` |
+| `VET_EMAIL_DELIVERY` | `local` | `local`: an administrator verifies accounts and issues reset codes (offline); `smtp` / `nodemailer` need a network |
+| `VET_RETENTION_CHAT_DAYS` / `_AUDIT_DAYS` / `_OUTBOX_DAYS` | `180` / `365` / `30` | How long chat history, audit entries and acknowledged outbox rows are kept |
+| `VET_BACKUP_KEEP` | `3` | Index backups kept after a rebuild or patch; older ones are deleted |
+| `VET_MAX_INDEX_MB` / `VET_MAX_INDEX_CHUNKS` | `2048` / `100000` | A rebuild or patch that would exceed either limit is refused |
+| `VET_DEPLOYMENT_PROFILE` | `desktop` | `desktop` is fully offline; `cloud` is an opt-in online mode |
+| `VET_SYNC_URL` | unset | Sync server base URL; empty keeps the app fully local |
+| `VET_SYNC_DEVICE_TOKEN_FILE` | `data/state/sync_device_token` | Base path for per-user `0600` device tokens |
+| `VET_CHAT_SYNC_OPT_IN` | `0` | Upload chat history through sync (separate from study records) |
+| `VET_KNOWLEDGE_SYNC_URL` / `VET_KNOWLEDGE_MANIFEST_URL` | unset | Signed release manifest location |
+| `VET_KNOWLEDGE_AUTO_APPLY` | `0` | Install newer signed releases without confirmation |
 | `VET_LOG_FORMAT` / `VET_LOG_LEVEL` | `text` / `INFO` | `json` writes one JSON object per log line |
 
 The vector backend is Chroma; FAISS remains available as a legacy fallback.

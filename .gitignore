@@ -37,6 +37,7 @@ Thumbs.db
 # Logs
 *.log
 logs/
+email_service/node_modules/
 
 # Misc
 *.bak

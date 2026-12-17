@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+from collections import Counter
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -62,18 +63,37 @@ def _timestamp(path: str) -> datetime:
     return datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
 
 
+def _retrieval_row(path: str, data: dict):
+    """Normalise either evaluator's result file into one history row."""
+    cfg = data.get("config", {})
+    summary = data.get("summary")
+    if summary is None:
+        runs = data.get("runs") or []
+        summary = runs[0].get("summary") if runs else None
+    if not isinstance(summary, dict):
+        return None
+    return {"time": _timestamp(path), "mode": cfg.get("mode", "hybrid"), "k": cfg.get("k", cfg.get("top")),
+            "split": cfg.get("split"), "questions": summary.get("total", summary.get("questions")),
+            "recall_at_k": summary.get("recall@5", summary.get("recall_at_k")),
+            "recall_at_20": summary.get("recall@20"), "mrr": summary.get("mrr"),
+            "chunks": cfg.get("chunks"), "embedding_model": cfg.get("embedding_model", "")}
+
+
 def retrieval_history(eval_dir: str) -> List[dict]:
-    """One row per retrieval evaluation run (results_*.json), oldest first."""
+    """One row per retrieval evaluation run, oldest first.
+
+    Baseline runs from the label-only evaluator live under
+    `baselines/<date>/retrieval_*.json`; older `results_*.json` files still work.
+    """
     rows = []
-    for path in glob.glob(os.path.join(eval_dir, "results_*.json")):
-        data = _load(path)
-        if not isinstance(data, dict) or "summary" not in data:
-            continue  # results from the old evaluator have no summary block
-        summary, cfg = data["summary"], data.get("config", {})
-        rows.append({"time": _timestamp(path), "mode": cfg.get("mode", "hybrid"), "k": cfg.get("k"),
-                     "questions": summary.get("total"), "recall_at_k": summary.get("recall_at_k"),
-                     "mrr": summary.get("mrr"), "chunks": cfg.get("chunks"),
-                     "embedding_model": cfg.get("embedding_model", "")})
+    for pattern in ("results_*.json", os.path.join("baselines", "*", "retrieval_*.json")):
+        for path in glob.glob(os.path.join(eval_dir, pattern)):
+            data = _load(path)
+            if not isinstance(data, dict):
+                continue  # results from the oldest evaluator are plain lists
+            row = _retrieval_row(path, data)
+            if row is not None:
+                rows.append(row)
     return sorted(rows, key=lambda r: r["time"])
 
 
@@ -98,18 +118,18 @@ def benchmark_history(eval_dir: str) -> List[dict]:
 
 
 def qa_stats(qa_path: str) -> dict:
-    items = _load(qa_path) or []
+    data = _load(qa_path) or []
+    items = data.get("items", []) if isinstance(data, dict) else data
     return {"questions": len(items),
-            "with_source": sum(1 for i in items if i.get("source")),
+            "with_source": sum(1 for i in items if i.get("sources") or i.get("source")),
+            "reviewed": sum(1 for i in items if i.get("reviewed_by")),
             "retrieval_missed": sum(1 for i in items if i.get("retrieval_missed"))}
 
 
 def quiz_stats(pending_path: str, bank_path: str) -> dict:
     pending = _load(pending_path) or []
     bank = (_load(bank_path) or {}).get("questions", [])
-    by_status: dict = {}
-    for q in pending:
-        by_status[q.get("status", "?")] = by_status.get(q.get("status", "?"), 0) + 1
+    by_status = dict(Counter(q.get("status", "?") for q in pending))
     return {"drafts": by_status, "published": sum(1 for q in bank if q.get("status") == "approved")}
 
 

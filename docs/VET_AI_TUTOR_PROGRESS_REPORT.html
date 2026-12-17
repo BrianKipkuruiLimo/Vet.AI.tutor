@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vet AI Tutor — Project Progress Report</title>
+<style>
+  @page {
+    size: A4;
+    margin: 13mm 15mm 15mm;
+    @bottom-left { content: "VET AI TUTOR  |  PROJECT PROGRESS"; color: #64748b; font-size: 8pt; }
+    @bottom-right { content: counter(page) " / 4"; color: #64748b; font-size: 8pt; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #17212b; font: 9.4pt/1.34 "DejaVu Sans", Arial, sans-serif; }
+  .page { break-after: page; page-break-after: always; }
+  .page:last-child { break-after: auto; page-break-after: auto; }
+  .eyebrow { color: #087e70; font-size: 8pt; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; }
+  h1 { color: #123b4a; font-size: 24pt; line-height: 1.06; margin: 5mm 0 2mm; }
+  h2 { color: #123b4a; font-size: 16pt; line-height: 1.15; margin: 0 0 3mm; }
+  h3 { color: #087e70; font-size: 10.5pt; margin: 3.5mm 0 1.5mm; }
+  p { margin: 0 0 2.4mm; }
+  ul, ol { margin: 1.3mm 0 3mm; padding-left: 5mm; }
+  li { margin: 0 0 1.1mm; }
+  .subtitle { color: #536573; font-size: 11pt; margin: 0 0 5mm; }
+  .lead { color: #314654; font-size: 10.2pt; }
+  .rule { border: 0; border-top: 1px solid #d7e1e5; margin: 4mm 0; }
+  .stats { display: flex; gap: 3mm; margin: 4mm 0; }
+  .stat { background: #eef6f5; border: 1px solid #d4e7e3; border-radius: 3mm; flex: 1; padding: 3mm; }
+  .stat strong { color: #087e70; display: block; font-size: 17pt; line-height: 1.05; }
+  .stat span { color: #50616c; display: block; font-size: 8pt; margin-top: 1mm; }
+  .architecture { background: #123b4a; border-radius: 3mm; color: #fff; margin: 4mm 0; padding: 4mm; }
+  .architecture .row { align-items: center; display: flex; gap: 2mm; justify-content: space-between; }
+  .architecture .box { background: #1e5663; border: 1px solid #4e838a; border-radius: 2mm; flex: 1; min-height: 16mm; padding: 2.5mm 2mm; text-align: center; }
+  .architecture .box b { display: block; font-size: 8.5pt; margin-bottom: 1mm; }
+  .architecture .box small { color: #d6e8e8; font-size: 7.2pt; }
+  .architecture .arrow { color: #69d4b3; font-size: 14pt; font-weight: bold; }
+  .architecture .caption { color: #d6e8e8; font-size: 8pt; margin-top: 3mm; text-align: center; }
+  table { border-collapse: collapse; margin: 2mm 0 3mm; width: 100%; }
+  th { background: #e9f2f3; color: #123b4a; font-size: 8.4pt; text-align: left; }
+  td, th { border-bottom: 1px solid #d9e2e6; padding: 2mm 2.2mm; vertical-align: top; }
+  td { font-size: 8.5pt; }
+  .two { display: flex; gap: 4mm; }
+  .col { flex: 1; }
+  .card { background: #f5f8f9; border: 1px solid #e0e8eb; border-radius: 2.5mm; margin: 2mm 0; padding: 3mm; }
+  .card h3 { margin-top: 0; }
+  .note { background: #fff7e8; border-left: 3px solid #e8a23a; margin: 3mm 0; padding: 3mm 3.5mm; }
+  .good { background: #edf7f2; border-left: 3px solid #2a9d72; margin: 3mm 0; padding: 3mm 3.5mm; }
+  .small { color: #5b6b75; font-size: 8pt; }
+  .step { border-left: 2px solid #9ccfc5; margin-left: 2mm; padding: 0 0 2mm 4mm; }
+  .step b { color: #123b4a; }
+  .quote { background: #f0f6f7; border-radius: 2.5mm; color: #234653; font-size: 9.2pt; font-style: italic; padding: 4mm; }
+  .pill { background: #e5f2ef; border-radius: 4mm; color: #087e70; display: inline-block; font-size: 7.4pt; font-weight: 700; margin: 0 1mm 1mm 0; padding: 1mm 2mm; }
+  .footer-note { color: #64748b; font-size: 7.6pt; margin-top: 3mm; }
+  .nowrap { white-space: nowrap; }
+  .page:last-child { font-size: 8.5pt; line-height: 1.2; }
+  .page:last-child h3 { margin-top: 2.6mm; margin-bottom: 1mm; }
+  .page:last-child td, .page:last-child th { padding: 1.5mm 2mm; }
+  .page:last-child ul { margin-bottom: 2mm; }
+</style>
+</head>
+<body>
+
+<section class="page">
+  <div class="eyebrow">Project progress brief · 24 November 2026</div>
+  <h1>Vet AI Tutor</h1>
+  <p class="subtitle">An offline, source-grounded study assistant for veterinary students</p>
+  <p class="lead"><b>What has been built:</b> a local web application that lets a student ask questions about veterinary learning material and receive a concise answer linked to the passages used. Alongside it is a developer workflow for preparing, reviewing, indexing, evaluating, and distributing that material.</p>
+
+  <div class="stats">
+    <div class="stat"><strong>30,734</strong><span>chunks in the current Chroma index</span></div>
+    <div class="stat"><strong>461</strong><span>reviewed source records in the catalog</span></div>
+    <div class="stat"><strong>465</strong><span>files currently present in raw notes</span></div>
+  </div>
+  <p class="small">Counts describe the project workspace inspected for this report. The raw folder includes files that may be unsupported or not indexed; file count is not the same as indexed-source count.</p>
+
+  <h3>System structure</h3>
+  <div class="architecture">
+    <div class="row">
+      <div class="box"><b>Student chat</b><small>HTML + JavaScript</small></div><div class="arrow">›</div>
+      <div class="box"><b>FastAPI service</b><small>HTTP + streamed responses</small></div><div class="arrow">›</div>
+      <div class="box"><b>Tutor / retrieval</b><small>vector + keyword search</small></div><div class="arrow">›</div>
+      <div class="box"><b>Local AI</b><small>Ollama language model</small></div>
+    </div>
+    <div class="caption">The tutor retrieves passages from the local knowledge index before asking the language model to answer.</div>
+  </div>
+
+  <table>
+    <thead><tr><th>Layer</th><th>Implemented structure</th><th>Main code</th></tr></thead>
+    <tbody>
+      <tr><td>Student interface</td><td>Chat, citations, follow-up prompts, quiz controls, update upload</td><td>static/chat.html</td></tr>
+      <tr><td>Service/API</td><td>Validated endpoints, sessions, streaming, health and admin routes</td><td>vet_ai_tutor/api.py</td></tr>
+      <tr><td>Tutor logic</td><td>RAG pipeline, hybrid search, prompt construction, cache and history</td><td>vet_ai_tutor/core.py</td></tr>
+      <tr><td>Knowledge operations</td><td>Document readers, provenance review, staging and index builds</td><td>vet_ai_tutor/ingestion/</td></tr>
+      <tr><td>Developer console</td><td>Streamlit pages and background jobs for maintenance tasks</td><td>dev_dashboard.py, app_pages/</td></tr>
+    </tbody>
+  </table>
+
+  <div class="good"><b>Important distinction:</b> this is a retrieval-based application, not a veterinary model trained from scratch. The notes stay in a searchable local index; a locally hosted language model writes the answer from retrieved text.</div>
+  <p class="footer-note">Primary stack: Python, FastAPI, LangChain components, Chroma, BM25, Ollama, and a lightweight HTML/JavaScript chat. Streamlit is used for the developer dashboard, not the student chat.</p>
+</section>
+
+<section class="page">
+  <div class="eyebrow">02 · Student question path</div>
+  <h2>How an answer is produced</h2>
+  <p>A student types a question in the browser. The service retrieves relevant content from the local index, places those passages in a constrained prompt, and streams the model's answer back with source information.</p>
+
+  <div class="step"><b>1. Receive and validate.</b> FastAPI checks question length and options, assigns a request ID, and applies a per-client rate limit. The chat creates a separate session ID for each browser tab.</div>
+  <div class="step"><b>2. Resolve short follow-ups.</b> A short question such as “How is it treated?” is combined with the previous student question before retrieval, so the search retains the topic.</div>
+  <div class="step"><b>3. Search in two ways.</b> Vector search finds passages with similar meaning. BM25 keyword search helps find exact veterinary terms, drug names, and pathogen names.</div>
+  <div class="step"><b>4. Combine and select.</b> Reciprocal Rank Fusion combines the two ranked lists. The default sends five passages to the model from a larger candidate pool. An optional cross-encoder reranker can be enabled.</div>
+  <div class="step"><b>5. Build a cited prompt.</b> Each retrieved passage is labeled [S1], [S2], and so on. The prompt tells the model to treat passages as reference material, cite sources, keep the answer short, and say when the knowledge base does not contain the answer.</div>
+  <div class="step"><b>6. Stream and remember.</b> The answer reaches the browser through Server-Sent Events. Source metadata is returned with the stream; session history and a time-limited answer cache support follow-up questions and repeated requests.</div>
+
+  <div class="two">
+    <div class="col card">
+      <h3>Student-facing API</h3>
+      <ul>
+        <li><span class="nowrap">/ask</span> and <span class="nowrap">/ask_stream</span> for sourced answers</li>
+        <li><span class="nowrap">/history</span>, <span class="nowrap">/reset</span>, and <span class="nowrap">/followups</span> for conversation flow</li>
+        <li><span class="nowrap">/health</span> for model, index, cache, and service status</li>
+        <li><span class="nowrap">/quiz</span> and <span class="nowrap">/quiz/check</span> for reviewed questions</li>
+      </ul>
+    </div>
+    <div class="col card">
+      <h3>Runtime choices</h3>
+      <ul>
+        <li>Default answer model: <b>qwen3:1.7b</b> through Ollama</li>
+        <li>Default embeddings: <b>nomic-embed-text</b></li>
+        <li>Default vector store: <b>Chroma</b></li>
+        <li>Passages use 600-character chunks with 100-character overlap</li>
+        <li>Embedding-profile metadata warns when an index needs rebuilding</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>Other implemented service behavior</h3>
+  <p>Request validation and consistent error responses; CORS configuration; API defaults bound to localhost; session history limits and expiry; configurable model and retrieval settings; text or JSON logs; per-stage timing and rolling performance summaries. The optional reranker is off by default to reduce laptop memory use.</p>
+  <div class="note"><b>How to describe reliability:</b> “The system grounds answers in retrieved course material and shows the supporting sources.” Avoid saying it guarantees correctness: the model can still misread or overstate a passage, so answers require academic review.</div>
+  <p class="small">Key files: <b>vet_ai_tutor/core.py</b>, <b>vet_ai_tutor/api.py</b>, <b>vet_ai_tutor/embeddings.py</b>, <b>vet_ai_tutor/llm_adapter.py</b>, and <b>static/chat.html</b>.</p>
+</section>
+
+<section class="page">
+  <div class="eyebrow">03 · Knowledge and developer workflow</div>
+  <h2>How learning material enters the system</h2>
+  <p>The project includes a content supply process, not just a chat screen. Source details are reviewed before a rebuild can use a document, and approved web records pass through a separate staging step.</p>
+
+  <div class="two">
+    <div class="col card">
+      <h3>Course files: bulk indexing</h3>
+      <ol>
+        <li>Place notes in <b>data/raw_notes/</b>.</li>
+        <li>Draft bibliographic metadata from file properties and names.</li>
+        <li>Review title, author, publisher/course, year, URL and tier.</li>
+        <li>Run a dry-run report; unsupported, unreadable, unapproved and scanned files are reported.</li>
+        <li>Extract text, add provenance, split into chunks, embed and rebuild Chroma with a backup.</li>
+      </ol>
+      <p class="small">Readers cover PDF, DOCX, PPTX/PPTM, legacy DOC/PPT via LibreOffice, CSV and text formats. PPTX extraction includes tables, grouped shapes and speaker notes. OCR results are cached separately; originals are left intact.</p>
+    </div>
+    <div class="col card">
+      <h3>Approved web or staged records</h3>
+      <ol>
+        <li>Harvest only HTTPS pages on whitelisted tier 1 or tier 2 domains.</li>
+        <li>Remove hidden page content and flag possible AI-directed instructions.</li>
+        <li>Use the local model to structure information by veterinary topic.</li>
+        <li>Review provenance and warnings in the staging dashboard.</li>
+        <li>Approve and incrementally ingest; duplicate content hashes are rejected.</li>
+      </ol>
+      <p class="small">A local-document staging utility is also available for structured or chapter-based ingestion; the main raw-notes workflow uses reviewed metadata and full rebuilds.</p>
+    </div>
+  </div>
+
+  <h3>Content controls and traceability</h3>
+  <p>Every indexed source is expected to carry title, author, publication year, publisher, source URL and tier. The validator rejects incomplete records, unapproved tiers and non-whitelisted web domains. Citation metadata includes source file, page or slide where available. The index builder writes a report and preserves an existing quiz bank when rebuilding.</p>
+
+  <h3>Developer dashboard</h3>
+  <p>The Streamlit dashboard runs locally on port 8502 and has six work areas:</p>
+  <div>
+    <span class="pill">Sources</span><span class="pill">Index / OCR</span><span class="pill">Web staging</span><span class="pill">Evaluation</span><span class="pill">Quiz review</span><span class="pill">Release</span>
+  </div>
+  <p>Long tasks—index rebuild, OCR, evaluation, harvesting, quiz generation and patch creation—run as background jobs. Job status, logs and cancellation are shown in the dashboard. Writes to the active index are coordinated to avoid conflicting jobs.</p>
+
+  <h3>Offline release design</h3>
+  <p>Developer scripts can build a Linux/Python-version-specific offline bundle. Knowledge updates are packaged with file checksums and an Ed25519 signature. An offline installation verifies the signature, format, embedding profile, archive paths and source provenance before applying an update with a backup and rollback path.</p>
+  <p class="small">Key locations: <b>vet_ai_tutor/ingestion/</b>, <b>vet_ai_tutor/devtools/</b>, <b>app_pages/</b>, and <b>scripts/</b> (including rebuild, OCR, harvesting, evaluation, quiz, patch and bundle commands).</p>
+</section>
+
+<section class="page">
+  <div class="eyebrow">04 · Evidence and panel preparation</div>
+  <h2>What is complete, and what remains</h2>
+
+  <h3>Implemented structure in the codebase</h3>
+  <table>
+    <thead><tr><th>Folder / file</th><th>Responsibility</th></tr></thead>
+    <tbody>
+      <tr><td><b>vet_ai_tutor/</b></td><td>Runtime settings, tutor service, FastAPI API, LLM and embedding adapters, quiz service, logging and answer checks.</td></tr>
+      <tr><td><b>vet_ai_tutor/ingestion/</b></td><td>Document loading, OCR/legacy handling, provenance validation, staging, embedding cache and atomic index build.</td></tr>
+      <tr><td><b>vet_ai_tutor/devtools/</b> + <b>app_pages/</b></td><td>Catalog management, job execution, status reporting and the developer dashboard pages.</td></tr>
+      <tr><td><b>scripts/</b></td><td>Repeatable command-line workflows for importing, reviewing, evaluating, repairing and releasing project data.</td></tr>
+      <tr><td><b>tests/</b></td><td>170 fake-backed tests for core, API, config, ingestion, security, quiz, dashboard and metrics. They run locally with pytest; no automated CI workflow is configured yet.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Evidence available now</h3>
+  <p>The active local index has 30,734 Chroma records and an embedding profile for nomic-embed-text with the expected query/document prefixes. The source catalog has 461 entries; all currently have required provenance fields and are marked tier 1. The repository includes retrieval evaluation (Recall@k and MRR), answer checks (citation validity, keyword coverage and grounding), optional local RAGAS evaluation, and a 170-test local pytest suite. No automated CI workflow is configured in the repository at present.</p>
+
+  <div class="card">
+    <h3>Latest benchmark — indicative only</h3>
+    <p>On the active index (10 questions, k=5): citations present 100%, invalid citations 0, mean grounding 0.832, mean key-term recall 0.465, semantic similarity 0.725, keyword F1 0.137, marked correct/partial/incorrect 1/2/7, and 48.9 s average per question on the CPU-only test laptop.</p>
+    <p class="small">Diagnostic snapshot with qwen3:1.7b and nomic-embed-text, not a product accuracy score.</p>
+  </div>
+
+  <div class="note"><b>Be candid about the current evaluation:</b> the QA set contains 50 questions, but none currently has a reviewed source label. Existing results should therefore not be presented as a definitive measure of answer accuracy; refresh the evaluation against the current index and label the correct source/page first.</div>
+
+  <h3>Current work still needed for a complete feature demonstration</h3>
+  <ul>
+    <li><b>Quiz:</b> the code can generate, validate, review and serve questions, but the active index currently has no published quiz bank.</li>
+    <li><b>Offline updates:</b> the project audit reports signing keys are absent on this machine. Configure keys and rehearse a signed create/apply/rollback cycle before claiming the update workflow has been demonstrated end to end.</li>
+    <li><b>Evaluation:</b> attach source/page labels to QA items and run a fresh retrieval and answer benchmark on the active 30,734-chunk index.</li>
+    <li><b>Live demo:</b> confirm Ollama and the API start on the presentation machine; this review did not launch the application or rerun tests.</li>
+  </ul>
+
+  <h3>Short explanation to give your lecturers</h3>
+  <div class="quote">“I built Vet AI Tutor, an offline study assistant for veterinary students. It searches reviewed lecture notes using both semantic and keyword search, then asks a local language model to answer from the relevant passages and cite them. I also implemented the workflow for reviewing sources, building and evaluating the knowledge index, and preparing offline releases. The current workspace contains over 30,000 indexed passages. My next steps are to improve the evaluation dataset, publish reviewed quiz questions, and complete an end-to-end signed update demonstration.”</div>
+
+  <h3>Suggested panel demo</h3>
+  <p><b>1.</b> Show the health/status bar and index chunk count. <b>2.</b> Ask a question covered in the notes and open its citations. <b>3.</b> Ask a short follow-up to show topic carry-over. <b>4.</b> Show the Sources and Index dashboard pages to explain how content is reviewed and indexed. Mention that quiz and update demonstrations need the setup listed above. <span class="small">Review basis: application, ingestion, dashboard, scripts, tests and documentation.</span></p>
+</section>
+
+</body>
+</html>

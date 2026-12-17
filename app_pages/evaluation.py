@@ -1,3 +1,5 @@
+import os
+
 import pandas as pd
 import streamlit as st
 
@@ -6,30 +8,33 @@ from vet_ai_tutor.devtools import status, ui
 from vet_ai_tutor.devtools.paths import get_paths
 
 paths = get_paths()
+qa_path = paths.golden if paths.golden and os.path.isfile(paths.golden) else paths.qa_pairs
 
-qa = status.qa_stats(paths.qa_pairs)
+qa = status.qa_stats(qa_path)
 with st.container(horizontal=True):
     st.metric("Evaluation questions", qa["questions"], border=True)
-    st.metric("With a reviewed source", qa["with_source"], border=True,
-              help="Items matched by source file are scored reliably; others fall back to answer words")
+    st.metric("With source labels", qa["with_source"], border=True,
+              help="Only items with reviewed file/page labels are scored; there is no answer-word fallback")
     st.metric("Retrieval missed", qa["retrieval_missed"], border=True,
               help="Reviewer found no correct passage among the candidates")
 if qa["questions"] and qa["with_source"] < qa["questions"]:
-    st.info("Attach sources so scores are reliable. Someone who knows the material runs:",
-            title=f"{qa['questions'] - qa['with_source']} questions have no source yet")
-    st.code("python scripts/review_qa_sources.py", language="bash")
+    st.info("Add reviewed source labels before retrieval scores are meaningful. Someone who knows "
+            "the material runs:", title=f"{qa['questions'] - qa['with_source']} items still unlabelled")
+    st.code('python scripts/review_qa_sources.py --qa data/eval/golden_v2.json --reviewer "YOUR NAME"',
+            language="bash")
 
 left, right = st.columns(2)
 with left, st.container(border=True):
     st.subheader("Retrieval", anchor=False)
-    st.caption("Fast: no LLM calls. Recall@k and MRR of the hybrid search.")
+    st.caption("Fast: no LLM calls. Recall@5/@20 and MRR over reviewed source labels.")
     with st.form("retrieval_form", border=False):
         with st.container(horizontal=True):
-            k = st.number_input("k", 1, 20, RETRIEVER_K)
+            k = st.number_input("Passages", 1, 20, RETRIEVER_K)
             mode = st.selectbox("Search", ["hybrid", "vector"])
+            split = st.selectbox("Split", ["all", "tune", "heldout"])
             limit = st.number_input("Questions (0 = all)", 0, 1000, 0)
         if st.form_submit_button("Evaluate retrieval", icon=":material/search_check:"):
-            ui.start_job("evaluate_retrieval", ["--k", str(k), "--mode", mode]
+            ui.start_job("evaluate_retrieval", ["--top", str(k), "--mode", mode, "--split", split]
                          + (["--limit", str(limit)] if limit else []))
     ui.job_panel("evaluate_retrieval")
 with right, st.container(border=True):
@@ -50,11 +55,12 @@ retrieval = pd.DataFrame(status.retrieval_history(paths.eval_dir))
 if retrieval.empty:
     st.caption("No retrieval evaluations yet.")
 else:
-    st.line_chart(retrieval, x="time", y=["recall_at_k", "mrr"], y_label="score",
-                  alt="Retrieval recall at k and mean reciprocal rank over time")
+    st.line_chart(retrieval, x="time", y=["recall_at_k", "recall_at_20", "mrr"], y_label="score",
+                  alt="Retrieval recall@5, recall@20 and mean reciprocal rank over time")
     st.dataframe(retrieval.sort_values("time", ascending=False), hide_index=True,
                  alt="Retrieval evaluation runs",
-                 column_config={"recall_at_k": st.column_config.NumberColumn("Recall@k", format="percent"),
+                 column_config={"recall_at_k": st.column_config.NumberColumn("Recall@5", format="percent"),
+                                "recall_at_20": st.column_config.NumberColumn("Recall@20", format="percent"),
                                 "mrr": st.column_config.NumberColumn("MRR", format="%.3f"),
                                 "time": st.column_config.DatetimeColumn("Run", format="YYYY-MM-DD HH:mm")})
 

@@ -30,6 +30,7 @@ class DevPaths:
     public_key: str
     signing_key: str
     backups: str
+    golden: str = ""
 
 
 def get_paths() -> DevPaths:
@@ -51,4 +52,5 @@ def get_paths() -> DevPaths:
         public_key=project_path(PATCH_PUBLIC_KEY_PATH),
         signing_key=PATCH_SIGNING_KEY_PATH,
         backups=project_path(BACKUPS_DIR),
+        golden=project_path("data/eval/golden_v2.json"),
     )

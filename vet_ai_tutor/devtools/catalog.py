@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+from collections import Counter
 from datetime import datetime, timezone
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -82,9 +83,7 @@ def raw_files(raw_dir: str) -> Dict[str, str]:
             ext = os.path.splitext(name.lower())[1]
             if ext in SUPPORTED_EXTENSIONS and ext not in SKIP_EXTENSIONS:
                 found.append(os.path.join(root, name))
-    counts: Dict[str, int] = {}
-    for path in found:
-        counts[os.path.basename(path)] = counts.get(os.path.basename(path), 0) + 1
+    counts = Counter(os.path.basename(path) for path in found)
     return {(os.path.basename(p) if counts[os.path.basename(p)] == 1
              else os.path.relpath(p, raw_dir).replace(os.sep, "/")): p for p in found}
 

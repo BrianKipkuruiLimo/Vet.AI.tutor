@@ -189,12 +189,18 @@ def test_history_readers(dev_paths):
         "config": {"mode": "hybrid", "k": 5, "chunks": 100},
         "summary": {"total": 10, "recall_at_k": 0.6, "mrr": 0.45}}))
     Path(dev_paths.eval_dir, "results_k4_1771692789.json").write_text("[]")  # old format: ignored
+    baseline_dir = Path(dev_paths.eval_dir, "baselines", "2026-11-25")
+    baseline_dir.mkdir(parents=True)
+    Path(baseline_dir, "retrieval_hybrid_all_1780000200000.json").write_text(json.dumps({
+        "config": {"mode": "hybrid", "top": 20, "split": "tune", "chunks": 200},
+        "runs": [{"summary": {"questions": 8, "recall@5": 0.75, "recall@20": 0.9, "mrr": 0.6}}]}))
     Path(dev_paths.eval_dir, "benchmark_chroma_1780000100.json").write_text(json.dumps({
         "system_specs": {"llm_model": "qwen3:1.7b"},
         "summary": {"total_questions": 5, "avg_time_per_question": 40.2},
         "answer_checks": {"mean_grounding": 0.8, "citation_rate": 0.9}}))
     retrieval = status.retrieval_history(dev_paths.eval_dir)
-    assert len(retrieval) == 1 and retrieval[0]["recall_at_k"] == 0.6
+    assert [r["recall_at_k"] for r in retrieval] == [0.6, 0.75]
+    assert retrieval[1]["k"] == 20 and retrieval[1]["split"] == "tune" and retrieval[1]["recall_at_20"] == 0.9
     bench = status.benchmark_history(dev_paths.eval_dir)
     assert bench[0]["grounding"] == 0.8 and bench[0]["faithfulness"] is None
 
@@ -211,5 +217,11 @@ def test_release_status_and_fingerprint(dev_paths):
 def test_qa_and_quiz_stats(dev_paths):
     os.makedirs(dev_paths.eval_dir)
     Path(dev_paths.qa_pairs).write_text(json.dumps([{"source": "a.pdf"}, {"retrieval_missed": True}, {}]))
-    assert status.qa_stats(dev_paths.qa_pairs) == {"questions": 3, "with_source": 1, "retrieval_missed": 1}
+    assert status.qa_stats(dev_paths.qa_pairs) == {
+        "questions": 3, "with_source": 1, "reviewed": 0, "retrieval_missed": 1}
+    golden = Path(dev_paths.eval_dir, "golden_v2.json")
+    golden.write_text(json.dumps({"review_status": "pending_vet_review", "items": [
+        {"sources": [{"file": "a.pdf", "page": 2}], "reviewed_by": "Dr X"}, {"sources": []}]}))
+    assert status.qa_stats(str(golden)) == {
+        "questions": 2, "with_source": 1, "reviewed": 1, "retrieval_missed": 0}
     assert status.quiz_stats(dev_paths.quiz_pending, "/nonexistent") == {"drafts": {}, "published": 0}

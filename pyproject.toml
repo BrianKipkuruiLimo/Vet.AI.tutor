@@ -28,9 +28,12 @@ dependencies = [
     # Developer ingestion: web harvesting
     "requests>=2.31.0",
     "beautifulsoup4>=4.12.0",
-    # Knowledge-patch signatures (Ed25519)
+    # Knowledge-patch signatures (Ed25519) and account password hashing
     "cryptography>=42.0.0",
+    "argon2-cffi>=23.1",
     "pydantic-settings>=2.6",
+    "defusedxml>=0.7.1",
+    "soupsieve>=4.0.0 ; python_full_version >= '3.11.5'",
 ]
 
 [dependency-groups]

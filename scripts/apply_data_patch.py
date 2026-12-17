@@ -14,13 +14,14 @@ from pathlib import Path, PurePosixPath
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 from vet_ai_tutor.config import (
-    VECTOR_PATH, VECTOR_BACKEND, BACKUPS_DIR, EMBEDDING_MODEL,
+    VECTOR_PATH, VECTOR_BACKEND, BACKUPS_DIR, UPDATE_LOG_PATH, EMBEDDING_MODEL,
     PATCH_PUBLIC_KEY_PATH, ALLOW_UNSIGNED_PATCHES, MAX_PATCH_BYTES, project_path,
 )
 from vet_ai_tutor.embeddings import embedding_profile
-from vet_ai_tutor.signing import SIGNATURE_FILE, verify
+from vet_ai_tutor.ingestion.indexer import check_index_limits, prune_backups
+from vet_ai_tutor.signing import SIGNATURE_FILE, verify, verify_faiss_index
 
-UPDATE_LOG = PROJECT_ROOT / "data" / "update_log.json"
+UPDATE_LOG = Path(project_path(UPDATE_LOG_PATH))
 
 
 def _safe_members(zf: zipfile.ZipFile) -> list[tuple[zipfile.ZipInfo, str]]:
@@ -138,6 +139,8 @@ def _validate_database(path: Path, backend: str):
                 offset += len(metadata_rows)
         if count == 0:
             raise ValueError("Patch vector database contains no vectors")
+        check_index_limits(chunk_count=count)
+    check_index_limits(path=str(path))
 
 
 def apply_patch(patch_path: str | Path, no_backup: bool = False) -> dict:
@@ -164,6 +167,8 @@ def apply_patch(patch_path: str | Path, no_backup: bool = False) -> dict:
                 with zf.open(info) as src, out.open("wb") as dst:
                     shutil.copyfileobj(src, dst)
         _validate_database(stage, VECTOR_BACKEND)
+        if VECTOR_BACKEND == "faiss":
+            verify_faiss_index(stage, project_path(str(PATCH_PUBLIC_KEY_PATH)))
         if target.exists() and not no_backup:
             shutil.copytree(target, backup)
         if target.exists():
@@ -193,6 +198,8 @@ def apply_patch(patch_path: str | Path, no_backup: bool = False) -> dict:
             history = []
         history.append(entry)
         UPDATE_LOG.write_text(json.dumps(history, indent=2), encoding="utf-8")
+        if backup.exists():
+            prune_backups(str(backup_root), backend=VECTOR_BACKEND)
         return {**entry, "backup_path": str(backup) if backup.exists() else ""}
     except Exception:
         if displaced and not target.exists():

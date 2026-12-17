@@ -17,6 +17,7 @@ import logging
 import os
 import re
 import secrets
+import sqlite3
 import tempfile
 import threading
 import time
@@ -34,12 +35,20 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from vet_ai_tutor.config import (
-    ADMIN_TOKEN, API_CORS_ORIGINS, API_HOST, API_PORT, API_RELOAD, EMBEDDING_BACKEND,
-    MAX_PATCH_UPLOAD_BYTES,
-    EMBEDDING_MODEL, LLM_MODEL, MAX_QUESTION_CHARS, RATE_LIMIT_PER_MINUTE,
-    RETRIEVER_K, STAGING_DIR, VECTOR_BACKEND, VECTOR_PATH, project_path,
+from vet_ai_tutor.accounts.routes import (
+    account_service,
+    require_when_configured,
+    router as accounts_router,
 )
+from vet_ai_tutor.accounts.service import AuthError
+from vet_ai_tutor.config import (
+    ADMIN_TOKEN, API_CORS_ORIGINS, API_HOST, API_PORT, API_RELOAD, DEFAULT_SESSION,
+    EMBEDDING_BACKEND, MAX_PATCH_UPLOAD_BYTES,
+    EMBEDDING_MODEL, LLM_MODEL, MAX_QUESTION_CHARS, RATE_LIMIT_PER_MINUTE,
+    LOCAL_STATE_DB, RETRIEVER_K, STAGING_DIR, STAGING_LOG_FILES, VECTOR_BACKEND, VECTOR_PATH, project_path,
+)
+from vet_ai_tutor.attribution import attribution
+from vet_ai_tutor.model_errors import ModelBusyError, ModelUnavailableError
 from vet_ai_tutor.observability import configure_logging, metrics, request_id_var
 
 logger = logging.getLogger(__name__)
@@ -75,27 +84,131 @@ def _init_tutor():
         )
 
 
+def _acquire_worker_lock() -> sqlite3.Connection:
+    """Hold an OS-backed SQLite lock for the process lifetime."""
+    lock_path = project_path(LOCAL_STATE_DB) + ".worker.lock"
+    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+    connection = sqlite3.connect(lock_path, timeout=0, isolation_level=None)
+    try:
+        connection.execute("BEGIN EXCLUSIVE")
+    except sqlite3.OperationalError as exc:
+        connection.close()
+        raise RuntimeError("Another API process already owns the worker lock.") from exc
+    return connection
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Start in degraded mode instead of crashing, so /health can explain why."""
+    """Start in degraded mode instead of crashing, so /health stays reachable.
+
+    The failure reason is logged; /health only reports that the service is unready.
+    """
     configure_logging()
     logger.info("Starting Vet AI Tutor API...")
+    worker_lock = _acquire_worker_lock()
+    _state["sync_stop"] = None
+    _state["knowledge_stop"] = None
+    _state["init_retry_stop"] = None
+    _state["maintenance_stop"] = None
     try:
         await run_in_threadpool(_init_tutor)
         logger.info("Vet AI Tutor API ready.")
     except Exception as e:
         _state["init_error"] = str(e)
-        logger.exception("Tutor failed to initialize; serving in degraded mode.")
+        logger.exception("Tutor failed to initialize; serving in degraded mode and retrying.")
+        _state["init_retry_stop"] = _start_init_retry()
+    _start_background_services()
     yield
-    logger.info("Shutting down Vet AI Tutor API.")
+    try:
+        for key in ("sync_stop", "knowledge_stop", "init_retry_stop", "maintenance_stop"):
+            stop = _state.get(key)
+            if stop is not None:
+                stop.set()
+        logger.info("Shutting down Vet AI Tutor API.")
+    finally:
+        worker_lock.rollback()
+        worker_lock.close()
+
+
+INIT_RETRY_FIRST_DELAY = 5.0
+INIT_RETRY_MAX_DELAY = 60.0
+
+
+def _retry_init(stop: threading.Event, first_delay: float = INIT_RETRY_FIRST_DELAY,
+                max_delay: float = INIT_RETRY_MAX_DELAY) -> bool:
+    """Retry initialisation with exponential backoff until it succeeds or `stop` is set.
+
+    A transient failure at startup (Ollama still starting, index being
+    rebuilt) then heals itself instead of needing a restart.
+    """
+    delay = first_delay
+    while not stop.wait(delay):
+        try:
+            _init_tutor()
+            logger.info("Tutor initialized after a retry.")
+            return True
+        except Exception as exc:
+            _state["init_error"] = str(exc)
+            delay = min(delay * 2, max_delay)
+            logger.warning("Tutor still unavailable (%s); next retry in %.0fs.", type(exc).__name__, delay)
+    return False
+
+
+def _start_init_retry() -> threading.Event:
+    stop = threading.Event()
+    threading.Thread(target=_retry_init, args=(stop,), name="vet-init-retry", daemon=True).start()
+    return stop
+
+
+def _start_background_services() -> None:
+    """Start best-effort workers; nothing here may prevent the app from serving."""
+    from vet_ai_tutor.config import get_settings
+
+    settings = get_settings()
+    if settings.deployment_profile == "cloud":
+        logger.warning("ONLINE MODE: the cloud profile is active. This is not an offline install: "
+                       "answers depend on a remote Ollama server and email on SMTP.")
+    try:
+        from vet_ai_tutor.accounts.maintenance import start_background as start_maintenance
+        _state["maintenance_stop"] = start_maintenance(settings)
+    except Exception:
+        logger.exception("Could not start account database maintenance.")
+    try:
+        from vet_ai_tutor.sync.worker import start_background as start_sync
+        _, stop = start_sync(settings)
+        if stop is not None:
+            _state["sync_stop"] = stop
+    except Exception:
+        logger.exception("Could not start the sync worker.")
+    try:
+        from vet_ai_tutor.knowledge_sync import start_background as start_knowledge
+        _, stop = start_knowledge(settings, on_applied=_reload_after_update)
+        if stop is not None:
+            _state["knowledge_stop"] = stop
+    except Exception:
+        logger.exception("Could not start the knowledge update worker.")
+
+
+def _reload_after_update(result: dict) -> None:
+    """Rebuild the in-process index after a knowledge patch is applied."""
+    if not result.get("updated"):
+        return
+    logger.info("Knowledge patch %s applied; reloading the tutor.", result.get("version"))
+    try:
+        _init_tutor()
+    except Exception:
+        logger.exception("Tutor reload failed after a knowledge update; restart required.")
 
 
 def get_tutor():
     """Dependency: the ready Tutor, or 503 if it is not loaded."""
     tutor = _state["tutor"]
     if tutor is None or tutor.db is None:
-        detail = _state["init_error"] or "Tutor not initialized."
-        raise HTTPException(status_code=503, detail=detail)
+        # The real cause is logged during startup; never echo it to clients.
+        raise HTTPException(
+            status_code=503,
+            detail="The tutor is not ready yet. Check the server log for details.",
+        )
     return tutor
 
 
@@ -119,9 +232,12 @@ app.add_middleware(
     allow_origins=_origins,
     # Credentials with a wildcard origin would let any site act for the user.
     allow_credentials="*" not in _origins,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type", "X-Admin-Token"],
 )
+
+# Local accounts, study records, classes and sync status.
+app.include_router(accounts_router)
 
 
 # ---------------------------------------------------------------------------
@@ -154,12 +270,43 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     return _error(request, 422, "validation_error", detail)
 
 
+@app.exception_handler(AuthError)
+async def auth_error_handler(request: Request, exc: AuthError):
+    code = "unauthorized" if exc.status_code in (401, 403) else "auth_error"
+    headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
+    return _error(request, exc.status_code, code, exc.message, headers)
+
+
+@app.exception_handler(ModelBusyError)
+async def model_busy_handler(request: Request, exc: ModelBusyError):
+    return _error(
+        request, 503, "unavailable", "The model is busy; retry the request shortly.",
+        {"Retry-After": "1"},
+    )
+
+
+@app.exception_handler(ModelUnavailableError)
+async def model_unavailable_handler(request: Request, exc: ModelUnavailableError):
+    return _error(request, 503, "unavailable", "The model service is temporarily unavailable.")
+
+
 # ---------------------------------------------------------------------------
 # Middleware: rate limit + request ID + timing
 # ---------------------------------------------------------------------------
 _RATE_LIMITED_PATHS = {"/ask", "/ask_stream", "/followups"}
 _request_log: dict = defaultdict(deque)
 _rate_lock = threading.Lock()
+# Upper bound on clients tracked at once: idle clients are forgotten after
+# their 60 s window, and past the cap the longest-tracked clients go first.
+RATE_LOG_MAX_CLIENTS = 10_000
+
+
+def _prune_rate_log(now: float) -> None:
+    """Drop clients with no request in the last minute; enforce the size cap. Caller holds the lock."""
+    for client in [c for c, w in _request_log.items() if not w or now - w[-1] > 60]:
+        del _request_log[client]
+    while len(_request_log) >= RATE_LOG_MAX_CLIENTS:
+        del _request_log[next(iter(_request_log))]
 
 
 def _rate_limited(client: str) -> bool:
@@ -167,6 +314,8 @@ def _rate_limited(client: str) -> bool:
         return False
     now = time.monotonic()
     with _rate_lock:
+        if client not in _request_log and len(_request_log) >= RATE_LOG_MAX_CLIENTS:
+            _prune_rate_log(now)
         window = _request_log[client]
         while window and now - window[0] > 60:
             window.popleft()
@@ -237,13 +386,18 @@ class AskRequest(BaseModel):
                           description="The veterinary question to ask.")
     k: Optional[int] = Field(None, ge=1, le=20, description="Number of documents to retrieve.")
     remember: bool = Field(True, description="Whether to store this exchange in conversation history.")
-    session_id: str = Field("default", pattern=SESSION_ID_PATTERN,
+    session_id: str = Field(DEFAULT_SESSION, pattern=SESSION_ID_PATTERN,
                             description="Conversation ID; each browser tab should use its own.")
 
 
 class Citation(BaseModel):
     id: str
     target: str
+    title: str = ""
+    author: str = Field("", description="Real author; empty when missing or a placeholder")
+    origin: str = Field("", description="Where the document came from (URL or named provider)")
+    origin_url: str = Field("", description="https link for the origin, when there is one")
+    attribution: str = Field("", description="'Title — Author', or 'Title — from <origin>' without an author")
 
 
 class AskResponse(BaseModel):
@@ -264,12 +418,13 @@ class HistoryResponse(BaseModel):
 
 
 class ResetRequest(BaseModel):
-    session_id: str = Field("default", pattern=SESSION_ID_PATTERN)
+    session_id: str = Field(DEFAULT_SESSION, pattern=SESSION_ID_PATTERN)
 
 
 class FollowupRequest(BaseModel):
     question: str = Field(..., max_length=MAX_QUESTION_CHARS)
-    answer: str = Field(..., max_length=4000)
+    # Only the start of the answer is used; a long free-text field is not needed.
+    answer: str = Field(..., max_length=600)
     num: int = Field(3, ge=1, le=5)
 
 
@@ -294,6 +449,7 @@ class HealthResponse(BaseModel):
 
 def _source_entry(d) -> dict:
     meta = getattr(d, "metadata", {}) or {}
+    credit = attribution(meta)
     return {
         "source": meta.get("source", meta.get("source_file", "unknown")),
         "chunk": meta.get("chunk", meta.get("chunk_index")),
@@ -302,7 +458,13 @@ def _source_entry(d) -> dict:
         "source_tier": meta.get("source_tier", ""),
         "source_url": meta.get("source_url", ""),
         "source_title": meta.get("source_title", ""),
-        "author": meta.get("author", ""),
+        # Placeholder authors ("Unknown lecturer") are reported as missing;
+        # `attribution` then names the origin instead (O6).
+        "author": credit["author"],
+        "origin": credit["origin"],
+        "origin_url": credit["origin_url"],
+        "attribution": credit["label"],
+        "credit_kind": credit["credit_kind"],
         "journal": meta.get("journal", ""),
         "publication_year": meta.get("publication_year", ""),
         "page": meta.get("page", ""),
@@ -312,8 +474,67 @@ def _source_entry(d) -> dict:
 
 
 def _citations(docs) -> List[Citation]:
-    return [Citation(id=f"[S{i}]", target=s["source"] if s["chunk"] is None else f"{s['source']}#{s['chunk']}")
-            for i, s in enumerate((_source_entry(d) for d in docs), start=1)]
+    citations = []
+    for i, d in enumerate(docs, start=1):
+        s = _source_entry(d)
+        credit = attribution(getattr(d, "metadata", {}) or {})
+        citations.append(Citation(
+            id=f"[S{i}]", target=s["source"] if s["chunk"] is None else f"{s['source']}#{s['chunk']}",
+            title=credit["title"], author=credit["author"], origin=credit["origin"],
+            origin_url=credit["origin_url"], attribution=credit["label"]))
+    return citations
+
+
+# ---------------------------------------------------------------------------
+# Account-aware session helpers
+# ---------------------------------------------------------------------------
+def _scoped_session(user: Optional[dict], session_id: str) -> str:
+    """Conversation memory is per-user; a client cannot read another's history."""
+    return f"u:{user['id']}:{session_id}" if user else session_id
+
+
+def _device(svc, user: dict) -> Optional[dict]:
+    """The local enrollment for this user, or None when sync is not set up."""
+    return svc.sync_enrollment(user["id"])
+
+
+def _persist_exchange(user: Optional[dict], question: str, answer: str, session_id: str) -> None:
+    """Save an exchange locally; enqueue only when the user opted into chat sync."""
+    if not user:
+        return
+    try:
+        svc = account_service()
+        device = _device(svc, user)
+        sync = svc.chat_sync_enabled(user["id"])
+        for role, content in (("user", question), ("assistant", answer)):
+            svc.store.add_chat_message(
+                user_id=user["id"], device_id=device["id"] if device else None,
+                session_id=session_id, role=role, content=content[:8000], sync=sync)
+    except Exception:
+        logger.exception("Could not persist chat exchange")
+
+
+def _restore_persisted_history(tutor, user: Optional[dict], session_id: str) -> None:
+    if user and not tutor.get_history(_scoped_session(user, session_id)):
+        rows = account_service().store.chat_history(user["id"], session_id)
+        tutor.restore_history(
+            _scoped_session(user, session_id),
+            [(row["role"], row["content"]) for row in rows],
+        )
+
+
+def _record_attempt(user: Optional[dict], result: dict, choice: int) -> None:
+    if not user:
+        return
+    try:
+        svc = account_service()
+        device = _device(svc, user)
+        svc.store.record_quiz_attempt(
+            user_id=user["id"], device_id=device["id"] if device else None,
+            question_id=result["id"], choice=choice, correct=bool(result["correct"]),
+            topic=result.get("topic", ""), enqueue=device is not None)
+    except Exception:
+        logger.exception("Could not record quiz attempt")
 
 
 # ---------------------------------------------------------------------------
@@ -322,11 +543,16 @@ def _citations(docs) -> List[Citation]:
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
 async def health():
-    """Health check — reports system status, doc count, cache stats, and uptime."""
+    """Readiness check — 503 while the tutor or index is unavailable.
+
+    The body always describes the state; an unready service returns 503 so
+    load balancers and `scripts/start.sh` can tell it apart from a ready one.
+    Initialization errors stay in the server log rather than the response.
+    """
     tutor = _state["tutor"]
     loaded = tutor is not None and tutor.db is not None
     start = _state["start_time"]
-    return HealthResponse(
+    body = HealthResponse(
         status="ok" if loaded else "degraded",
         model=LLM_MODEL,
         embedding_model=EMBEDDING_MODEL,
@@ -337,9 +563,18 @@ async def health():
         cache_stats=tutor.cache_stats if tutor else {},
         active_sessions=tutor.session_count if tutor else 0,
         uptime_seconds=round(time.time() - start, 1) if start else None,
-        warning=_state["init_error"] or (tutor.index_warning if tutor else None),
+        warning=tutor.index_warning if loaded else "The tutor is not ready yet; see the server log for details.",
         performance=_performance_summary(),
     )
+    if not loaded:
+        return JSONResponse(status_code=503, content=body.model_dump())
+    return body
+
+
+@app.get("/live", tags=["system"])
+async def live():
+    """Liveness — the process is up, even while dependencies are still starting."""
+    return {"status": "alive"}
 
 
 def _performance_summary() -> dict:
@@ -353,12 +588,16 @@ def _performance_summary() -> dict:
 # Question endpoints are plain `def`: FastAPI runs them in a worker thread, so
 # a slow CPU generation does not block the event loop for other clients.
 @app.post("/ask", response_model=AskResponse, tags=["tutor"])
-def ask(req: AskRequest, tutor=Depends(get_tutor)):
+def ask(req: AskRequest, tutor=Depends(get_tutor),
+        user: Optional[dict] = Depends(require_when_configured)):
     """Ask a veterinary question and receive a complete answer with sources."""
+    _restore_persisted_history(tutor, user, req.session_id)
     answer, docs = tutor.ask(
         question=req.question, k=req.k or RETRIEVER_K,
-        remember=req.remember, session_id=req.session_id,
+        remember=req.remember, session_id=_scoped_session(user, req.session_id),
     )
+    if req.remember:
+        _persist_exchange(user, req.question, answer, req.session_id)
     return AskResponse(answer=answer, sources=[_source_entry(d) for d in docs],
                        citations=_citations(docs), session_id=req.session_id)
 
@@ -368,26 +607,52 @@ def _sse(event: str, data) -> str:
 
 
 @app.post("/ask_stream", tags=["tutor"])
-def ask_stream(req: AskRequest, tutor=Depends(get_tutor)):
+def ask_stream(req: AskRequest, tutor=Depends(get_tutor),
+               user: Optional[dict] = Depends(require_when_configured)):
     """Stream an answer as Server-Sent Events.
 
-    Events: `sources` (list, sent once before the answer), `token` (string),
-    `error` ({"detail"}), and `done` ({}).
+    Events: `sources` (list, sent once before the answer), `evidence`
+    ({"id", "text", "attribution"}: the best-matching sentence from the notes,
+    shown while the model writes; not the answer), `token` (string:
+    one or more complete sentences that passed the safety checks), `replace`
+    (string that replaces everything sent so far), `error` ({"detail"}),
+    and `done` ({}).
     """
+    from vet_ai_tutor.core import Replacement
+
+    _restore_persisted_history(tutor, user, req.session_id)
+
     def _generate():
         sent_sources = False
+        parts: List[str] = []
+        failed = False
         try:
             for token, docs in tutor.ask_stream(
                 question=req.question, k=req.k or RETRIEVER_K,
-                remember=req.remember, session_id=req.session_id,
+                remember=req.remember, session_id=_scoped_session(user, req.session_id),
             ):
                 if not sent_sources:
                     yield _sse("sources", [_source_entry(d) for d in docs])
                     sent_sources = True
-                yield _sse("token", token)
+                    # The model is about to read the passages (the slow part):
+                    # show the best-matching sentence from the notes meanwhile.
+                    evidence = tutor.evidence(req.question, docs) if not token and docs \
+                        and hasattr(tutor, "evidence") else None
+                    if evidence:
+                        yield _sse("evidence", evidence)
+                if isinstance(token, Replacement):
+                    # Text already shown failed a later check: withdraw it.
+                    parts = [str(token)]
+                    yield _sse("replace", str(token))
+                elif token:
+                    parts.append(token)
+                    yield _sse("token", token)
         except Exception:
+            failed = True
             logger.exception("Streaming error")
             yield _sse("error", {"detail": "The tutor failed while answering; see the server log."})
+        if req.remember and not failed:
+            _persist_exchange(user, req.question, "".join(parts), req.session_id)
         yield _sse("done", {})
 
     return StreamingResponse(_generate(), media_type="text/event-stream",
@@ -395,25 +660,34 @@ def ask_stream(req: AskRequest, tutor=Depends(get_tutor)):
 
 
 @app.get("/history", response_model=HistoryResponse, tags=["session"])
-def get_history(session_id: str = "default", tutor=Depends(get_tutor)):
+def get_history(session_id: str = DEFAULT_SESSION, tutor=Depends(get_tutor),
+                user: Optional[dict] = Depends(require_when_configured)):
     """Retrieve one session's conversation history."""
     if not _valid_session(session_id):
         raise HTTPException(status_code=400, detail="Invalid session_id.")
-    entries = [HistoryEntry(role=role, content=content)
-               for role, content in tutor.get_history(session_id)]
+    if user:
+        entries = [HistoryEntry(role=row["role"], content=row["content"])
+                   for row in account_service().store.chat_history(user["id"], session_id)]
+    else:
+        entries = [HistoryEntry(role=role, content=content)
+                   for role, content in tutor.get_history(_scoped_session(user, session_id))]
     return HistoryResponse(history=entries, count=len(entries))
 
 
 @app.post("/reset", tags=["session"])
-def reset(req: Optional[ResetRequest] = None, tutor=Depends(get_tutor)):
+def reset(req: Optional[ResetRequest] = None, tutor=Depends(get_tutor),
+          user: Optional[dict] = Depends(require_when_configured)):
     """Clear one session's conversation history."""
-    session_id = req.session_id if req else "default"
-    tutor.reset_history(session_id)
+    session_id = req.session_id if req else DEFAULT_SESSION
+    tutor.reset_history(_scoped_session(user, session_id))
+    if user:
+        account_service().store.clear_chat_history(user["id"], session_id)
     return {"status": "ok", "message": "Conversation history cleared.", "session_id": session_id}
 
 
 @app.post("/followups", response_model=FollowupResponse, tags=["tutor"])
-def followups(req: FollowupRequest, tutor=Depends(get_tutor)):
+def followups(req: FollowupRequest, tutor=Depends(get_tutor),
+              _user: Optional[dict] = Depends(require_when_configured)):
     """Generate suggested follow-up questions based on a Q&A pair."""
     try:
         suggestions = tutor.suggest_followups(req.question, req.answer, num=req.num)
@@ -465,11 +739,13 @@ def quiz_topics(bank=Depends(get_quiz)):
 
 
 @app.post("/quiz/check", tags=["quiz"])
-def quiz_check(req: QuizCheckRequest, bank=Depends(get_quiz)):
+def quiz_check(req: QuizCheckRequest, bank=Depends(get_quiz),
+               user: Optional[dict] = Depends(require_when_configured)):
     """Grade one answer; returns the correct option, explanation and source."""
     result = bank.check(req.id, req.choice)
     if result is None:
         raise HTTPException(status_code=404, detail="Unknown question id.")
+    _record_attempt(user, result, req.choice)
     return result
 
 
@@ -503,16 +779,13 @@ class StagingListResponse(BaseModel):
     total: int
 
 
-_STAGING_LOGS = ("harvest_log.json", "ingest_log.json", "ingested_hashes.json")
-
-
 def _staging_records() -> List[str]:
     import glob
     staging_path = project_path(STAGING_DIR)
     if not os.path.exists(staging_path):
         return []
     return [fp for fp in sorted(glob.glob(os.path.join(staging_path, "*.json")))
-            if os.path.basename(fp) not in _STAGING_LOGS]
+            if os.path.basename(fp) not in STAGING_LOG_FILES]
 
 
 @app.get("/dev/staging", response_model=StagingListResponse, tags=["developer"])
@@ -616,7 +889,11 @@ async def update_knowledge(patch: UploadFile = File(...)):
             except Exception:
                 logger.exception("Could not restore the previous index after failed reload")
         logger.exception("Knowledge patch failed")
-        raise HTTPException(status_code=400, detail=f"Patch rejected: {exc}") from exc
+        # The reason stays in the server log; clients get a generic message.
+        raise HTTPException(
+            status_code=400,
+            detail="Patch rejected. Check the server log for the reason (request id in X-Request-ID).",
+        ) from exc
     finally:
         if temp_path and os.path.exists(temp_path):
             os.unlink(temp_path)

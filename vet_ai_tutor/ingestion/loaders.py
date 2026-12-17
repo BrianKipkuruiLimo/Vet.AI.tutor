@@ -24,7 +24,7 @@ import struct
 import tempfile
 import zipfile
 import zlib
-from xml.etree import ElementTree
+from defusedxml import ElementTree
 from dataclasses import dataclass, field
 from typing import List
 
@@ -106,15 +106,16 @@ def clean_text(text: str) -> str:
 
 
 def _table_rows(rows) -> List[str]:
-    """Render table rows as 'cell | cell', skipping empty rows and repeated merged cells."""
+    """Render table rows as 'cell | cell', preserving empty cell positions.
+
+    Repeated values are preserved: two columns that happen to hold the same
+    number (e.g. two doses) must keep their column positions, otherwise a
+    clinical value can be attributed to the wrong field.
+    """
     out = []
     for row in rows:
-        cells: List[str] = []
-        for value in row:
-            value = clean_text(value).replace("\n", " ")
-            if value and (not cells or cells[-1] != value):
-                cells.append(value)
-        if cells:
+        cells = [clean_text(value).replace("\n", " ") for value in row]
+        if any(cells):
             out.append(" | ".join(cells))
     return out
 

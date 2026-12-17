@@ -198,7 +198,7 @@ def save_to_staging(
     """Save structured document data to the staging area."""
     os.makedirs(STAGING_DIR, exist_ok=True)
 
-    file_hash = hashlib.md5(source_file.encode()).hexdigest()[:8]
+    file_hash = hashlib.md5(source_file.encode(), usedforsecurity=False).hexdigest()[:8]
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     safe_chapter = re.sub(r"[^\w]", "_", chapter_title)[:30] if chapter_title else ""
     suffix = f"_{safe_chapter}" if safe_chapter else ""

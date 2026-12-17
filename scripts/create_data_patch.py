@@ -12,10 +12,11 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 from vet_ai_tutor.config import (
-    VECTOR_PATH, VECTOR_BACKEND, EMBEDDING_MODEL, LLM_MODEL, PATCH_SIGNING_KEY_PATH,
+    VECTOR_PATH, VECTOR_BACKEND, EMBEDDING_MODEL, LLM_MODEL,
+    PATCH_PUBLIC_KEY_PATH, PATCH_SIGNING_KEY_PATH, project_path,
 )
 from vet_ai_tutor.embeddings import embedding_profile
-from vet_ai_tutor.signing import SIGNATURE_FILE, sign
+from vet_ai_tutor.signing import SIGNATURE_FILE, sign, verify_faiss_index
 
 REQUIRED_METADATA = ("source_title", "author", "journal", "publication_year", "source_url", "source_tier")
 
@@ -68,6 +69,8 @@ def create_patch(version: str | None = None, output_dir: str | None = None,
         raise ValueError(f"Vector database is missing or empty: {source}")
     if VECTOR_BACKEND == "faiss" and not all((source / n).is_file() for n in ("index.faiss", "index.pkl")):
         raise ValueError("FAISS database is incomplete")
+    if VECTOR_BACKEND == "faiss":
+        verify_faiss_index(source, project_path(PATCH_PUBLIC_KEY_PATH))
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     version = version or f"v{stamp}"

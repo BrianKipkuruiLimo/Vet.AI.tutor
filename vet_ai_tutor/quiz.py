@@ -15,6 +15,7 @@ import os
 import random
 import re
 import threading
+from collections import Counter
 from typing import Dict, List, Optional
 
 from vet_ai_tutor.answer_checks import content_words
@@ -166,10 +167,7 @@ class QuizBank:
         return len(self._by_id)
 
     def topics(self) -> List[dict]:
-        counts: Dict[str, int] = {}
-        for q in self._by_id.values():
-            title = q.get("source_title") or q["source"]
-            counts[title] = counts.get(title, 0) + 1
+        counts = Counter(q.get("source_title") or q["source"] for q in self._by_id.values())
         return [{"topic": t, "questions": n} for t, n in sorted(counts.items())]
 
     def pick(self, n: int, topic: str = "", exclude: Optional[List[str]] = None,
@@ -194,6 +192,7 @@ class QuizBank:
             "answer_index": q["answer_index"],
             "explanation": q["explanation"],
             "source": q["source"],
+            "topic": q.get("topic", ""),
             "source_title": q.get("source_title", ""),
             "page": q.get("page", ""),
             "slide": q.get("slide", ""),

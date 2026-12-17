@@ -40,7 +40,14 @@ def test_ask_returns_answer_sources_and_citations(client):
     body = res.json()
     assert body["answer"] == "Milk fever is low calcium [S1]."
     assert body["sources"][0]["source_title"] == "Dairy Medicine"
-    assert body["citations"] == [{"id": "[S1]", "target": "dairy.pdf#3"}]
+    # Each citation names the document and its author; without a real author
+    # it falls back to where the document came from (O6).
+    assert body["citations"] == [{
+        "id": "[S1]", "target": "dairy.pdf#3", "title": "Dairy Medicine", "author": "",
+        "origin": "https://www.merckvetmanual.com/x",
+        "origin_url": "https://www.merckvetmanual.com/x",
+        "attribution": "Dairy Medicine — from merckvetmanual.com",
+    }]
     assert body["session_id"] == "tab-12345678"
     assert res.headers["X-Request-ID"]
 
@@ -76,6 +83,44 @@ def test_sessions_are_separate_and_resettable(client):
     assert client.get("/history", params={"session_id": "student-bbbb"}).json()["count"] == 2
 
 
+def test_ask_restores_persisted_history_for_authenticated_session(client, tutor, monkeypatch):
+    user = {"id": "persisted-user", "role": "student"}
+
+    class Store:
+        def chat_history(self, user_id, session_id):
+            assert (user_id, session_id) == ("persisted-user", "tab-12345678")
+            return [{"role": "user", "content": "What is milk fever?"},
+                    {"role": "assistant", "content": "A calcium disorder."}]
+
+        def add_chat_message(self, **kwargs):
+            return {}
+
+    class Service:
+        store = Store()
+
+        @staticmethod
+        def sync_enrollment(_user_id):
+            return None
+
+        @staticmethod
+        def chat_sync_enabled(_user_id):
+            return False
+
+    monkeypatch.setattr(api, "account_service", lambda: Service())
+    api.app.dependency_overrides[api.require_when_configured] = lambda: user
+    try:
+        response = client.post("/ask", json={
+            "question": "How is it treated?", "session_id": "tab-12345678",
+        })
+    finally:
+        api.app.dependency_overrides.pop(api.require_when_configured, None)
+
+    assert response.status_code == 200
+    history = tutor.get_history("u:persisted-user:tab-12345678")
+    assert history[:2] == [("user", "What is milk fever?"),
+                           ("assistant", "A calcium disorder.")]
+
+
 def test_validation_errors_use_the_error_envelope(client):
     res = client.post("/ask", json={"question": "", "session_id": "bad id!"})
     assert res.status_code == 422
@@ -95,10 +140,71 @@ def test_unloaded_tutor_returns_503_with_reason(client, monkeypatch):
     monkeypatch.setitem(api._state, "init_error", "Ollama is not running")
     res = client.post("/ask", json={"question": "What is milk fever?"})
     assert res.status_code == 503
-    assert res.json() == {"error": "unavailable", "detail": "Ollama is not running",
-                          "request_id": res.headers["X-Request-ID"]}
-    health = client.get("/health").json()
-    assert health["status"] == "degraded" and health["warning"] == "Ollama is not running"
+    body = res.json()
+    # Readiness failure surfaces a generic message; the real cause stays in the log.
+    assert body["error"] == "unavailable" and body["detail"]
+    assert body["request_id"] == res.headers["X-Request-ID"]
+    assert "Ollama is not running" not in res.text
+    health = client.get("/health")
+    assert health.status_code == 503  # readiness signal, not a liveness 200
+    body = health.json()
+    assert body["status"] == "degraded" and body["vectorstore_loaded"] is False
+    assert body["warning"]
+    assert "Ollama is not running" not in health.text  # internals stay in the log
+
+
+def test_model_failures_return_safe_503(client, tutor):
+    from vet_ai_tutor.llm_adapter import ModelUnavailableError
+
+    def unavailable(**kwargs):
+        raise ModelUnavailableError("private endpoint details")
+
+    tutor.ask = unavailable
+    response = client.post("/ask", json={"question": "What is milk fever?"})
+    assert response.status_code == 503
+    assert response.json()["error"] == "unavailable"
+    assert "private endpoint details" not in response.text
+
+
+def test_busy_model_returns_retryable_503(client, tutor):
+    from vet_ai_tutor.model_errors import ModelBusyError
+
+    def busy(**kwargs):
+        raise ModelBusyError("do not expose internal queue details")
+
+    tutor.ask = busy
+    response = client.post("/ask", json={"question": "What is milk fever?"})
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "1"
+    assert "internal queue details" not in response.text
+
+
+def test_worker_lock_prevents_duplicate_processes(monkeypatch, tmp_path):
+    monkeypatch.setattr(api, "LOCAL_STATE_DB", str(tmp_path / "state.db"))
+    first = api._acquire_worker_lock()
+    try:
+        with pytest.raises(RuntimeError, match="already owns"):
+            api._acquire_worker_lock()
+    finally:
+        first.rollback()
+        first.close()
+    second = api._acquire_worker_lock()
+    second.rollback()
+    second.close()
+
+
+def test_liveness_succeeds_while_readiness_fails(client, monkeypatch):
+    monkeypatch.setitem(api._state, "tutor", None)
+    monkeypatch.setitem(api._state, "init_error", "boom")
+    assert client.get("/live").status_code == 200
+    assert client.get("/health").status_code == 503
+
+
+def test_readiness_recovers_once_the_tutor_is_available(client, tutor, monkeypatch):
+    monkeypatch.setitem(api._state, "tutor", None)
+    assert client.get("/health").status_code == 503
+    monkeypatch.setitem(api._state, "tutor", tutor)
+    assert client.get("/health").status_code == 200
 
 
 def test_rate_limit(client, monkeypatch):

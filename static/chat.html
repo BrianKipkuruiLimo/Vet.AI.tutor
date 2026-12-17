@@ -286,6 +286,9 @@
         }
 
         .sources-toggle:hover { color: var(--accent); border-color: var(--accent); }
+        .evidence-box { margin-bottom: 10px; padding: 8px 10px; border-left: 3px solid var(--accent); background: rgba(255,255,255,0.04); border-radius: 6px; font-size: 0.82rem; color: var(--text-secondary); }
+        .evidence-box .evidence-label { display: block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 4px; }
+        .evidence-box .evidence-wait { display: block; margin-top: 6px; font-size: 0.72rem; color: var(--text-muted); }
         .sources-list { display: none; margin-top: 8px; font-size: 0.78rem; color: var(--text-secondary); }
         .sources-list.open { display: block; }
         .source-item { padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }
@@ -422,6 +425,263 @@
             margin-top: 8px;
         }
 
+        .input-field:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-icon:disabled { opacity: 0.4; cursor: not-allowed; }
+        .btn-icon:disabled:hover {
+            border-color: var(--border);
+            color: var(--text-secondary);
+            background: transparent;
+        }
+
+        button:focus-visible,
+        input:focus-visible,
+        summary:focus-visible {
+            outline: 2px solid var(--border-focus);
+            outline-offset: 2px;
+        }
+
+        /* Account controls */
+        [hidden] { display: none !important; }
+
+        .header-actions { align-items: center; }
+        .account-area { display: flex; align-items: center; gap: 8px; margin-right: 4px; }
+
+        .account-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            max-width: 230px;
+            padding: 5px 10px;
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            font-size: 0.78rem;
+            color: var(--text-secondary);
+        }
+
+        .account-chip > span:first-child {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .role-badge {
+            flex-shrink: 0;
+            padding: 2px 6px;
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            color: var(--text-muted);
+            font-size: 0.62rem;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        .role-badge.role-student { color: #4ade80; border-color: #4ade8055; }
+        .role-badge.role-instructor { color: #22d3ee; border-color: #22d3ee55; }
+        .role-badge.role-admin { color: #f59e0b; border-color: #f59e0b55; }
+
+        .btn-text {
+            background: transparent;
+            border: 1px solid var(--border);
+            color: var(--text-secondary);
+            padding: 7px 12px;
+            border-radius: var(--radius-sm);
+            font-family: inherit;
+            font-size: 0.78rem;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .btn-text:hover {
+            border-color: var(--accent);
+            color: var(--accent);
+            background: var(--accent-dim);
+        }
+
+        /* Auth dialog */
+        .auth-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 1000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            background: rgba(6, 8, 13, 0.78);
+            backdrop-filter: blur(3px);
+            overflow-y: auto;
+        }
+
+        .auth-card {
+            width: 100%;
+            max-width: 420px;
+            margin: auto;
+            padding: 24px;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+        }
+
+        .auth-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 8px;
+        }
+
+        .auth-header h2 { font-size: 1.15rem; font-weight: 700; }
+        .auth-header .btn-icon { width: 32px; height: 32px; }
+
+        .auth-banner {
+            margin: 8px 0 4px;
+            padding: 10px 12px;
+            border-radius: var(--radius-sm);
+            background: var(--accent-dim);
+            border: 1px solid #4ade8055;
+            color: var(--text-primary);
+            font-size: 0.8rem;
+            line-height: 1.5;
+        }
+
+        .auth-banner.warn { background: #f59e0b22; border-color: #f59e0b55; }
+        .auth-banner.error { background: #ef444422; border-color: #ef444455; }
+
+        .auth-form {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            padding-top: 8px;
+        }
+
+        .field { display: flex; flex-direction: column; gap: 6px; }
+
+        .field label {
+            font-size: 0.78rem;
+            font-weight: 500;
+            color: var(--text-secondary);
+        }
+
+        .field input {
+            width: 100%;
+            padding: 10px 12px;
+            background: var(--bg-input);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            color: var(--text-primary);
+            font-family: inherit;
+            font-size: 0.88rem;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        .field input:focus { border-color: var(--border-focus); }
+        .field input:disabled { opacity: 0.5; }
+
+        .field-hint,
+        .form-note,
+        .optional {
+            font-size: 0.72rem;
+            font-weight: 400;
+            color: var(--text-muted);
+            line-height: 1.5;
+        }
+
+        .form-note { margin: 0; }
+
+        .form-error {
+            margin: 0;
+            padding: 9px 11px;
+            background: #ef444422;
+            border: 1px solid #ef444455;
+            border-radius: var(--radius-sm);
+            color: #fca5a5;
+            font-size: 0.78rem;
+            line-height: 1.45;
+        }
+
+        .btn-primary,
+        .btn-secondary {
+            width: 100%;
+            padding: 11px 16px;
+            border: 1px solid transparent;
+            border-radius: var(--radius-sm);
+            font-family: inherit;
+            font-size: 0.88rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .btn-primary {
+            margin-top: 4px;
+            background: linear-gradient(135deg, #4ade80, #22d3ee);
+            color: #0f1117;
+        }
+
+        .btn-primary:hover:not(:disabled) { box-shadow: 0 0 16px rgba(74,222,128,0.3); }
+
+        .btn-secondary {
+            margin-top: 8px;
+            background: transparent;
+            border-color: var(--border);
+            color: var(--text-secondary);
+        }
+
+        .btn-secondary:hover:not(:disabled) {
+            border-color: var(--accent);
+            color: var(--accent);
+            background: var(--accent-dim);
+        }
+
+        .btn-primary:disabled,
+        .btn-secondary:disabled { opacity: 0.55; cursor: progress; }
+
+        .auth-switch {
+            text-align: center;
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            line-height: 1.7;
+        }
+
+        .link-btn {
+            background: none;
+            border: none;
+            padding: 0;
+            color: var(--accent);
+            font-family: inherit;
+            font-size: inherit;
+            text-decoration: underline;
+            cursor: pointer;
+        }
+
+        .link-btn:hover { color: #22d3ee; }
+
+        .auth-subpanel {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding-top: 12px;
+            border-top: 1px solid var(--border);
+        }
+
+        .invite-details summary {
+            font-size: 0.78rem;
+            color: var(--text-secondary);
+            cursor: pointer;
+        }
+
+        .invite-details[open] summary { margin-bottom: 8px; }
+
+        .auth-footnote {
+            margin-top: 14px;
+            text-align: center;
+            font-size: 0.68rem;
+            color: var(--text-muted);
+            line-height: 1.5;
+        }
+
         /* Responsive */
         @media (max-width: 640px) {
             .header { padding: 12px 16px; }
@@ -429,7 +689,15 @@
             .input-area { padding: 12px 16px; }
             .message { max-width: 95%; }
             .welcome-suggestions { flex-direction: column; align-items: center; }
+            .account-chip { max-width: 130px; }
+            .auth-card { padding: 20px; }
         }
+            .pending-heading { font-size: 0.95rem; margin: 1rem 0 0.4rem; }
+        .pending-list { list-style: none; padding: 0; margin: 0; }
+        .pending-list li { display: flex; justify-content: space-between; align-items: center;
+            gap: 0.5rem; padding: 0.4rem 0; border-bottom: 1px solid var(--border, #ddd); }
+        .pending-list .pending-who { overflow-wrap: anywhere; }
+        .pending-code { font-family: monospace; user-select: all; overflow-wrap: anywhere; }
     </style>
 </head>
 <body>
@@ -443,6 +711,9 @@
             </div>
         </div>
         <div class="header-actions">
+            <div class="account-area" id="accountArea">
+                <button class="btn-text" id="openAuthBtn" type="button">Sign in</button>
+            </div>
             <button class="btn-icon" id="quizBtn" title="Quiz me (type a topic first to filter)">🧠</button>
             <button class="btn-icon" id="knowledgeUpdateBtn" title="Update Knowledge Base">⬆️</button>
             <button class="btn-icon" id="clearBtn" title="Clear chat">🗑️</button>
@@ -485,6 +756,183 @@
         <div class="input-hint">Press Enter to send · Shift+Enter for new line</div>
     </div>
 
+    <!-- Account / authentication dialog -->
+    <div class="auth-overlay" id="authOverlay" hidden>
+        <div class="auth-card" id="authCard" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+            <div class="auth-header">
+                <h2 id="authTitle">Sign in</h2>
+                <button class="btn-icon" id="authClose" type="button" title="Close" aria-label="Close">✕</button>
+            </div>
+            <p class="auth-banner" id="authBanner" role="status" aria-live="polite" hidden></p>
+
+            <!-- Sign in -->
+            <form class="auth-form" id="form-login" novalidate>
+                <div class="field">
+                    <label for="loginIdentifier">Email or username</label>
+                    <input id="loginIdentifier" name="identifier" type="text"
+                           autocomplete="username" autocapitalize="none" spellcheck="false" required>
+                </div>
+                <div class="field">
+                    <label for="loginPassword">Password</label>
+                    <input id="loginPassword" name="password" type="password"
+                           autocomplete="current-password" required>
+                </div>
+                <div class="field" id="loginTotpGroup" hidden>
+                    <label for="loginTotp">Authenticator code</label>
+                    <input id="loginTotp" name="totp_code" type="text" inputmode="numeric"
+                           autocomplete="one-time-code" maxlength="8">
+                    <p class="field-hint">Administrator accounts need the 6-digit code from their authenticator app.</p>
+                </div>
+                <p class="form-error" id="loginError" role="alert" hidden></p>
+                <button class="btn-primary" id="loginSubmit" type="submit">Sign in</button>
+                <p class="auth-switch">
+                    New here? <button type="button" class="link-btn" data-auth-view="register">Create an account</button>
+                    · <button type="button" class="link-btn" data-auth-view="recovery-request">Forgot password?</button>
+                </p>
+                <p class="auth-switch">
+                    <button type="button" class="link-btn" data-auth-view="verify">Verify an email address</button>
+                </p>
+            </form>
+
+            <!-- Create account -->
+            <form class="auth-form" id="form-register" novalidate hidden>
+                <p class="form-note">New accounts are students. Instructor or admin access requires an invitation from your administrator.</p>
+                <div class="field">
+                    <label for="registerEmail">Email</label>
+                    <input id="registerEmail" name="email" type="email" autocomplete="email" required>
+                </div>
+                <div class="field">
+                    <label for="registerPassword">Password</label>
+                    <input id="registerPassword" name="password" type="password"
+                           autocomplete="new-password" required>
+                </div>
+                <div class="field">
+                    <label for="registerUsername">Username <span class="optional">(optional)</span></label>
+                    <input id="registerUsername" name="username" type="text"
+                           autocomplete="username" autocapitalize="none" spellcheck="false">
+                </div>
+                <div class="field">
+                    <label for="registerDisplayName">Display name <span class="optional">(optional)</span></label>
+                    <input id="registerDisplayName" name="display_name" type="text"
+                           autocomplete="name" maxlength="80">
+                </div>
+                <details class="invite-details">
+                    <summary>I have an invitation token</summary>
+                    <div class="field">
+                        <label for="registerInvite">Invitation token</label>
+                        <input id="registerInvite" name="invite_token" type="text"
+                               autocomplete="off" spellcheck="false">
+                    </div>
+                </details>
+                <p class="form-error" id="registerError" role="alert" hidden></p>
+                <button class="btn-primary" id="registerSubmit" type="submit">Create account</button>
+                <p class="auth-switch">
+                    Already have an account? <button type="button" class="link-btn" data-auth-view="login">Sign in</button>
+                </p>
+            </form>
+
+            <!-- Email verification -->
+            <form class="auth-form" id="form-verify" novalidate hidden>
+                <p class="form-note">Email verification is required before signing in. Paste the verification token you received.</p>
+                <div class="field">
+                    <label for="verifyToken">Verification token</label>
+                    <input id="verifyToken" name="token" type="text"
+                           autocomplete="one-time-code" spellcheck="false" required>
+                </div>
+                <p class="form-error" id="verifyError" role="alert" hidden></p>
+                <button class="btn-primary" id="verifySubmit" type="submit">Verify email</button>
+                <div class="auth-subpanel">
+                    <p class="form-note">Need a new token? Enter your email or username and request one.</p>
+                    <div class="field">
+                        <label for="verifyIdentifier">Email or username</label>
+                        <input id="verifyIdentifier" name="identifier" type="text"
+                               autocomplete="username" autocapitalize="none" spellcheck="false">
+                    </div>
+                    <button class="btn-secondary" id="resendBtn" type="button">Send new verification token</button>
+                </div>
+                <p class="auth-switch">
+                    <button type="button" class="link-btn" data-auth-view="login">Back to sign in</button>
+                </p>
+            </form>
+
+            <!-- Password recovery: request -->
+            <form class="auth-form" id="form-recovery-request" novalidate hidden>
+                <p class="form-note">Enter your email or username. If the account exists, a recovery code will be provided.</p>
+                <div class="field">
+                    <label for="recoveryIdentifier">Email or username</label>
+                    <input id="recoveryIdentifier" name="identifier" type="text"
+                           autocomplete="username" autocapitalize="none" spellcheck="false" required>
+                </div>
+                <p class="form-error" id="recoveryRequestError" role="alert" hidden></p>
+                <button class="btn-primary" id="recoveryRequestSubmit" type="submit">Request recovery code</button>
+                <p class="auth-switch">
+                    <button type="button" class="link-btn" data-auth-view="recovery-confirm">I already have a recovery code</button>
+                    · <button type="button" class="link-btn" data-auth-view="login">Back to sign in</button>
+                </p>
+            </form>
+
+            <!-- Password recovery: choose a new password -->
+            <form class="auth-form" id="form-recovery-confirm" novalidate hidden>
+                <div class="field">
+                    <label for="recoveryToken">Recovery code</label>
+                    <input id="recoveryToken" name="token" type="text"
+                           autocomplete="one-time-code" spellcheck="false" required>
+                </div>
+                <div class="field">
+                    <label for="recoveryPassword">New password</label>
+                    <input id="recoveryPassword" name="new_password" type="password"
+                           autocomplete="new-password" required>
+                </div>
+                <p class="form-error" id="recoveryConfirmError" role="alert" hidden></p>
+                <button class="btn-primary" id="recoveryConfirmSubmit" type="submit">Set new password</button>
+                <p class="auth-switch">
+                    <button type="button" class="link-btn" data-auth-view="login">Back to sign in</button>
+                </p>
+            </form>
+
+            <p class="auth-footnote">Sign-in uses a secure, HTTP-only cookie. Your password is never stored in the browser.</p>
+        </div>
+    </div>
+
+    <!-- Knowledge update: the developer token is typed into a password field, never a prompt() dialog -->
+    <div class="auth-overlay" id="adminOverlay" hidden>
+        <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="adminTitle">
+            <div class="auth-header">
+                <h2 id="adminTitle">Update knowledge base</h2>
+                <button class="btn-icon" id="adminClose" type="button" title="Close" aria-label="Close">✕</button>
+            </div>
+            <form class="auth-form" id="form-admin" novalidate>
+                <div class="field">
+                    <label for="adminPatch">Signed knowledge patch (.zip)</label>
+                    <input id="adminPatch" name="patch" type="file" accept=".zip,application/zip" required>
+                </div>
+                <div class="field">
+                    <label for="adminToken">Developer token</label>
+                    <input id="adminToken" name="token" type="password" autocomplete="off" spellcheck="false" required>
+                </div>
+                <p class="form-note" id="adminError" role="alert" hidden></p>
+                <button class="btn-primary" id="adminSubmit" type="submit">Validate and apply</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Offline account administration: an administrator verifies new accounts and
+         hands out password reset codes in person (VET_EMAIL_DELIVERY=local). -->
+    <div class="auth-overlay" id="pendingOverlay" hidden>
+        <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="pendingTitle">
+            <div class="auth-header">
+                <h2 id="pendingTitle">Pending accounts</h2>
+                <button class="btn-icon" id="pendingClose" type="button" title="Close" aria-label="Close">✕</button>
+            </div>
+            <p class="form-note" id="pendingError" role="alert" hidden></p>
+            <h3 class="pending-heading">Waiting for verification</h3>
+            <ul class="pending-list" id="pendingUnverified"></ul>
+            <h3 class="pending-heading">Password reset requests</h3>
+            <ul class="pending-list" id="pendingRecovery"></ul>
+            <p class="auth-footnote">Verify only people you know. A reset code is shown once: give it to the user in person.</p>
+        </div>
+    </div>
+
     <script>
         const API_BASE = window.location.origin;
         const chatContainer = document.getElementById('chatContainer');
@@ -495,8 +943,26 @@
         const statusDot = document.getElementById('statusDot');
         const statusText = document.getElementById('statusText');
         const welcomeScreen = document.getElementById('welcomeScreen');
+        const quizBtn = document.getElementById('quizBtn');
+        const accountArea = document.getElementById('accountArea');
+        const authOverlay = document.getElementById('authOverlay');
+        const authCard = document.getElementById('authCard');
+        const authTitle = document.getElementById('authTitle');
+        const authBanner = document.getElementById('authBanner');
+        const authClose = document.getElementById('authClose');
 
         let isStreaming = false;
+
+        // Populated by GET /auth/me. The server is the source of truth for
+        // authorisation; this only shapes what the UI offers.
+        let authState = { loaded: false, user: null, auth_required: false };
+        let authView = 'login';
+
+        // Do not accept chat input until /auth/me has answered, so a page
+        // cannot be used before we know whether sign-in is required.
+        questionInput.disabled = true;
+        sendBtn.disabled = true;
+        quizBtn.disabled = true;
 
         // One conversation per browser tab, so users on a shared server don't
         // see each other's history.
@@ -541,8 +1007,9 @@
         knowledgeUpdateBtn.addEventListener('click', updateKnowledgeBase);
         document.getElementById('quizBtn').addEventListener('click', startQuiz);
 
-        // Check health on load
+        // Check health and account state on load
         checkHealth();
+        initAuth();
 
         async function checkHealth() {
             try {
@@ -569,6 +1036,8 @@
         }
 
         async function sendMessage() {
+            if (!authState.loaded) return;
+            if (authBlocked()) { openAuth('login'); return; }
             const question = questionInput.value.trim();
             if (!question || isStreaming) return;
 
@@ -592,6 +1061,10 @@
                     body: JSON.stringify({ question, remember: true, session_id: SESSION_ID }),
                 });
 
+                if (res.status === 401) {
+                    await handleSessionExpired();
+                    return;
+                }
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({ detail: res.statusText }));
                     throw new Error(err.detail || 'Server error');
@@ -604,6 +1077,10 @@
                 let buffer = '';
                 let fullText = '';
                 let sources = [];
+                let evidence = null;
+                // While the model reads the passages, show the best-matching
+                // sentence from the notes, labelled as a quote (not the answer).
+                const render = () => updateBotMessage(botMsg, fullText, evidence);
 
                 const handleEvent = (block) => {
                     let event = 'message';
@@ -615,9 +1092,16 @@
                     if (!data) return;
                     const payload = JSON.parse(data);
                     if (event === 'sources') sources = payload;
-                    else if (event === 'token') {
+                    else if (event === 'evidence') {
+                        evidence = payload;
+                        render();
+                    } else if (event === 'token') {
                         fullText += payload;
-                        updateBotMessage(botMsg, fullText);
+                        render();
+                    } else if (event === 'replace') {
+                        // A later sentence failed the safety checks: withdraw what was shown.
+                        fullText = payload;
+                        render();
                     } else if (event === 'error') throw new Error(payload.detail);
                 };
 
@@ -632,16 +1116,19 @@
                     }
                 }
                 if (buffer.trim()) handleEvent(buffer);
+                // No quote beside a "Not found" answer, like the sources list.
+                if (fullText.toLowerCase().includes(NOT_FOUND_TEXT)) evidence = null;
+                render();
 
-                renderSources(sources, botMsg);
-                fetchFollowups(question, fullText, botMsg);
+                renderSources(sources, botMsg, fullText);
+                offerFollowups(question, fullText, botMsg);
 
             } catch (err) {
                 updateBotMessage(botMsg, `⚠️ Error: ${err.message}`);
             } finally {
                 isStreaming = false;
-                sendBtn.disabled = false;
-                questionInput.focus();
+                applyAuthState();
+                if (!authBlocked()) questionInput.focus();
             }
         }
 
@@ -654,35 +1141,59 @@
             }
         }
 
-        function renderSources(sources, botMsgEl) {
+        const NOT_FOUND_TEXT = 'not found in my knowledge base';
+
+        // Only the passages the answer actually cites are listed, under their
+        // original [S#] numbers; nothing is listed for a "Not found" answer.
+        function citedNumbers(answer) {
+            const cited = new Set();
+            for (const m of (answer || '').matchAll(/\[\s*S\s*(\d+)\s*\]/gi)) cited.add(Number(m[1]));
+            return cited;
+        }
+
+        function renderSources(sources, botMsgEl, answer) {
             if (!sources || sources.length === 0) return;
+            if ((answer || '').toLowerCase().includes(NOT_FOUND_TEXT)) return;
+            const cited = citedNumbers(answer);
+            const shown = sources.map((s, i) => [s, i + 1]).filter(([, n]) => cited.has(n));
+            if (shown.length === 0) return;
             const contentEl = botMsgEl.querySelector('.message-content');
-            const items = sources.map((s, i) => {
+            const items = shown.map(([s, n]) => {
                 let tierBadge = '';
                 if (s.source_tier === 'tier_1') tierBadge = '<span style="color:#4ade80;font-size:0.7rem;">● Tier 1</span>';
                 else if (s.source_tier === 'tier_2') tierBadge = '<span style="color:#f59e0b;font-size:0.7rem;">● Tier 2</span>';
 
-                let meta = '';
-                if (s.species) meta += `<span style="color:var(--text-muted);font-size:0.72rem;"> · ${escapeHtml(s.species)}</span>`;
-                if (s.topic) meta += `<span style="color:var(--text-muted);font-size:0.72rem;"> · ${escapeHtml(s.topic)}</span>`;
-                const citation = [s.author, s.journal, s.publication_year,
-                                  s.page !== '' && s.page != null ? `p. ${s.page}` : '',
-                                  s.slide ? `slide ${s.slide}` : ''].filter(Boolean).join(' · ');
-                if (citation) meta += `<span style="color:var(--text-muted);font-size:0.72rem;"> · ${escapeHtml(citation)}</span>`;
-
+                // Name — author, or the origin when the author is not recorded.
                 const label = escapeHtml(s.source_title || s.source);
-                const href = safeUrl(s.source_url);
-                const link = href
-                    ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">${label}</a>`
-                    : label;
-                return `<div class="source-item"><strong>[S${i + 1}]</strong> 📄 ${link} ${tierBadge}${meta}</div>`;
+                const credit = escapeHtml((s.attribution || '').split(' — ').slice(1).join(' — ') || s.author || '');
+                const originHref = safeUrl(s.origin_url || s.source_url);
+                const creditHtml = originHref && s.credit_kind === 'origin'
+                    ? `<a href="${escapeHtml(originHref)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">${credit}</a>`
+                    : credit;
+                const details = [s.journal, s.publication_year,
+                                 s.page !== '' && s.page != null ? `p. ${s.page}` : '',
+                                 s.slide ? `slide ${s.slide}` : ''].filter(Boolean).join(' · ');
+                const meta = details ? `<span style="color:var(--text-muted);font-size:0.72rem;"> · ${escapeHtml(details)}</span>` : '';
+                return `<div class="source-item"><strong>[S${n}]</strong> 📄 ${label} — ${creditHtml} ${tierBadge}${meta}</div>`;
             }).join('');
             contentEl.insertAdjacentHTML('beforeend', `
-                <div class="sources-toggle" onclick="this.nextElementSibling.classList.toggle('open')">
-                    📚 ${sources.length} source(s) ▾
-                </div>
-                <div class="sources-list">${items}</div>
+                <div class="sources-list open">${items}</div>
             `);
+        }
+
+        // Follow-up suggestions are on demand: generating them automatically
+        // after every answer competed with the next question for the model.
+        function offerFollowups(question, answer, botMsgEl) {
+            if (!answer.trim() || answer.toLowerCase().includes(NOT_FOUND_TEXT)) return;
+            const contentEl = botMsgEl.querySelector('.message-content');
+            const btn = document.createElement('button');
+            btn.className = 'followup-btn';
+            btn.textContent = 'Suggest follow-up questions';
+            btn.addEventListener('click', () => {
+                btn.remove();
+                fetchFollowups(question, answer, botMsgEl);
+            });
+            contentEl.appendChild(btn);
         }
 
         async function fetchFollowups(question, answer, botMsgEl) {
@@ -728,9 +1239,16 @@
             return el;
         }
 
-        function updateBotMessage(el, text) {
+        function evidenceHtml(evidence, waiting) {
+            if (!evidence || !evidence.text) return '';
+            const credit = evidence.attribution ? ` — ${escapeHtml(evidence.attribution)}` : '';
+            const wait = waiting ? '<span class="evidence-wait">Explaining in plain words…</span>' : '';
+            return `<div class="evidence-box"><span class="evidence-label">From your notes ${escapeHtml(evidence.id || '')}${credit}</span>“${escapeHtml(evidence.text)}”${wait}</div>`;
+        }
+
+        function updateBotMessage(el, text, evidence = null) {
             const contentEl = el.querySelector('.message-content');
-            contentEl.innerHTML = formatText(text);
+            contentEl.innerHTML = evidenceHtml(evidence, !text) + formatText(text);
             chatContainer.scrollTop = chatContainer.scrollHeight;
         }
 
@@ -749,13 +1267,15 @@
 
         // ── Quiz mode: reviewed questions; answers are graded by the server ──
         async function startQuiz() {
-            if (isStreaming) return;
+            if (isStreaming || !authState.loaded) return;
+            if (authBlocked()) { openAuth('login'); return; }
             if (welcomeScreen) welcomeScreen.style.display = 'none';
             const topic = questionInput.value.trim();
             questionInput.value = '';
             const intro = addMessage('bot', '', true);
             try {
                 const res = await fetch(`${API_BASE}/quiz?n=5&topic=${encodeURIComponent(topic)}`);
+                if (res.status === 401) { await handleSessionExpired(); return; }
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.detail || 'Quiz unavailable');
                 if (data.questions.length === 0) {
@@ -793,6 +1313,7 @@
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify({ id: q.id, choice: index }),
                             });
+                            if (res.status === 401) { await handleSessionExpired(); resolve(); return; }
                             const result = await res.json();
                             if (!res.ok) throw new Error(result.detail || 'Could not check answer');
                             buttons[result.answer_index].classList.add('correct');
@@ -839,36 +1360,824 @@
             } catch {}
         }
 
-        async function updateKnowledgeBase() {
-            const input = document.createElement('input');
-            input.type = 'file';
-            input.accept = '.zip,application/zip';
-            input.onchange = async () => {
-                const patch = input.files && input.files[0];
-                if (!patch) return;
-                const token = window.prompt('Developer token:');
-                if (!token) return;
-                knowledgeUpdateBtn.disabled = true;
-                statusText.textContent = 'Validating knowledge update…';
-                try {
-                    const body = new FormData();
-                    body.append('patch', patch);
-                    const res = await fetch(`${API_BASE}/knowledge/update`, {
-                        method: 'POST',
-                        headers: { 'X-Admin-Token': token },
-                        body,
-                    });
-                    const data = await res.json();
-                    if (!res.ok) throw new Error(data.detail || 'Update failed');
-                    statusText.textContent = `Knowledge base updated · ${data.version}`;
-                    await checkHealth();
-                } catch (err) {
-                    statusText.textContent = `Knowledge update failed: ${err.message}`;
-                } finally {
-                    knowledgeUpdateBtn.disabled = false;
-                }
+        const adminOverlay = document.getElementById('adminOverlay');
+        const adminForm = document.getElementById('form-admin');
+        const adminError = document.getElementById('adminError');
+
+        function closeAdmin() {
+            adminForm.reset();
+            adminError.hidden = true;
+            adminOverlay.hidden = true;
+        }
+
+        function updateKnowledgeBase() {
+            adminOverlay.hidden = false;
+            requestAnimationFrame(() => document.getElementById('adminPatch').focus());
+        }
+
+        document.getElementById('adminClose').addEventListener('click', closeAdmin);
+        adminOverlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAdmin(); });
+
+        adminForm.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const patch = document.getElementById('adminPatch').files[0];
+            const tokenInput = document.getElementById('adminToken');
+            const token = tokenInput.value;
+            if (!patch || !token) {
+                adminError.textContent = 'Choose a patch file and enter the developer token.';
+                adminError.hidden = false;
+                return;
+            }
+            // The token lives only in the password field and this request; it is never stored.
+            tokenInput.value = '';
+            closeAdmin();
+            knowledgeUpdateBtn.disabled = true;
+            statusText.textContent = 'Validating knowledge update…';
+            try {
+                const body = new FormData();
+                body.append('patch', patch);
+                const res = await fetch(`${API_BASE}/knowledge/update`, {
+                    method: 'POST',
+                    headers: { 'X-Admin-Token': token },
+                    body,
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail || 'Update failed');
+                statusText.textContent = `Knowledge base updated · ${data.version}`;
+                await checkHealth();
+            } catch (err) {
+                statusText.textContent = `Knowledge update failed: ${err.message}`;
+            } finally {
+                knowledgeUpdateBtn.disabled = false;
+            }
+        });
+
+        // --- Pending accounts (administrators, offline verification) ---
+        const pendingOverlay = document.getElementById('pendingOverlay');
+        const pendingError = document.getElementById('pendingError');
+        const pendingUnverified = document.getElementById('pendingUnverified');
+        const pendingRecovery = document.getElementById('pendingRecovery');
+
+        function closePending() { pendingOverlay.hidden = true; }
+
+        function pendingRow(user, label, onClick) {
+            const li = document.createElement('li');
+            const who = document.createElement('span');
+            who.className = 'pending-who';
+            who.textContent = `${user.display_name || user.username} <${user.email}>`;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn-text';
+            btn.textContent = label;
+            btn.addEventListener('click', () => onClick(btn, li));
+            li.append(who, btn);
+            return li;
+        }
+
+        function emptyRow(text) {
+            const li = document.createElement('li');
+            li.textContent = text;
+            return li;
+        }
+
+        async function loadPending() {
+            pendingError.hidden = true;
+            pendingUnverified.replaceChildren();
+            pendingRecovery.replaceChildren();
+            const result = await apiJson('/admin/pending');
+            if (!result.ok) {
+                pendingError.textContent = errorText(result, 'Could not load pending accounts.');
+                pendingError.hidden = false;
+                return;
+            }
+            const data = result.data || {};
+            const unverified = data.unverified || [];
+            const recovery = data.recovery_requests || [];
+            if (!unverified.length) pendingUnverified.append(emptyRow('No accounts are waiting.'));
+            for (const user of unverified) {
+                pendingUnverified.append(pendingRow(user, 'Verify', async (btn, li) => {
+                    btn.disabled = true;
+                    const res = await apiJson(`/admin/users/${encodeURIComponent(user.id)}/verify`, { method: 'POST' });
+                    if (res.ok) li.replaceChildren(emptyRow(`${user.email}: verified`).firstChild);
+                    else { btn.disabled = false; pendingError.textContent = errorText(res, 'Could not verify.'); pendingError.hidden = false; }
+                }));
+            }
+            if (!recovery.length) pendingRecovery.append(emptyRow('No reset requests.'));
+            for (const user of recovery) {
+                pendingRecovery.append(pendingRow(user, 'Issue reset code', async (btn, li) => {
+                    btn.disabled = true;
+                    const res = await apiJson(`/admin/users/${encodeURIComponent(user.id)}/reset-code`, { method: 'POST' });
+                    if (!res.ok) {
+                        btn.disabled = false;
+                        pendingError.textContent = errorText(res, 'Could not issue a reset code.');
+                        pendingError.hidden = false;
+                        return;
+                    }
+                    // Shown once, never stored: the administrator hands it over in person.
+                    const code = document.createElement('span');
+                    code.className = 'pending-code';
+                    code.textContent = (res.data || {}).reset_code || '';
+                    btn.replaceWith(code);
+                }));
+            }
+        }
+
+        function openPending() {
+            pendingOverlay.hidden = false;
+            loadPending();
+        }
+
+        document.getElementById('pendingClose').addEventListener('click', () => {
+            pendingUnverified.replaceChildren();
+            pendingRecovery.replaceChildren();
+            closePending();
+        });
+        pendingOverlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePending(); });
+
+        // ------------------------------------------------------------------
+        // Accounts: sign in, registration, verification, recovery.
+        //
+        // The cookie is HTTP-only, so this code never reads it; every request
+        // relies on the browser sending it same-origin. No password or token is
+        // ever persisted to localStorage/sessionStorage.
+        // ------------------------------------------------------------------
+
+        const AUTH_VIEWS = {
+            login:            { form: 'form-login',            title: 'Sign in',            error: 'loginError' },
+            register:         { form: 'form-register',         title: 'Create account',     error: 'registerError' },
+            verify:           { form: 'form-verify',           title: 'Verify email',       error: 'verifyError' },
+            'recovery-request': { form: 'form-recovery-request', title: 'Reset password',   error: 'recoveryRequestError' },
+            'recovery-confirm': { form: 'form-recovery-confirm', title: 'Choose new password', error: 'recoveryConfirmError' },
+        };
+
+        const loginForm = document.getElementById('form-login');
+        const loginIdentifier = document.getElementById('loginIdentifier');
+        const loginPassword = document.getElementById('loginPassword');
+        const loginTotpGroup = document.getElementById('loginTotpGroup');
+        const loginTotp = document.getElementById('loginTotp');
+        const loginError = document.getElementById('loginError');
+        const loginSubmit = document.getElementById('loginSubmit');
+
+        const registerForm = document.getElementById('form-register');
+        const registerEmail = document.getElementById('registerEmail');
+        const registerPassword = document.getElementById('registerPassword');
+        const registerUsername = document.getElementById('registerUsername');
+        const registerDisplayName = document.getElementById('registerDisplayName');
+        const registerInvite = document.getElementById('registerInvite');
+        const registerError = document.getElementById('registerError');
+        const registerSubmit = document.getElementById('registerSubmit');
+
+        const verifyForm = document.getElementById('form-verify');
+        const verifyToken = document.getElementById('verifyToken');
+        const verifyError = document.getElementById('verifyError');
+        const verifySubmit = document.getElementById('verifySubmit');
+        const verifyIdentifier = document.getElementById('verifyIdentifier');
+        const resendBtn = document.getElementById('resendBtn');
+
+        const recoveryRequestForm = document.getElementById('form-recovery-request');
+        const recoveryIdentifier = document.getElementById('recoveryIdentifier');
+        const recoveryRequestError = document.getElementById('recoveryRequestError');
+        const recoveryRequestSubmit = document.getElementById('recoveryRequestSubmit');
+
+        const recoveryConfirmForm = document.getElementById('form-recovery-confirm');
+        const recoveryToken = document.getElementById('recoveryToken');
+        const recoveryPassword = document.getElementById('recoveryPassword');
+        const recoveryConfirmError = document.getElementById('recoveryConfirmError');
+        const recoveryConfirmSubmit = document.getElementById('recoveryConfirmSubmit');
+
+        let handlingExpiry = false;
+
+        // ------------------------------------------------------------------
+        // Small helpers
+        // ------------------------------------------------------------------
+
+        async function apiJson(path, { method = 'GET', body } = {}) {
+            const options = {
+                method,
+                credentials: 'same-origin',
+                headers: {},
             };
-            input.click();
+            if (body !== undefined) {
+                options.headers['Content-Type'] = 'application/json';
+                options.body = JSON.stringify(body);
+            }
+            const res = await fetch(`${API_BASE}${path}`, options);
+            let data = null;
+            try { data = await res.json(); } catch { /* empty 204 or non-JSON */ }
+            return { ok: res.ok, status: res.status, data };
+        }
+
+        function errorText(result, fallback) {
+            const data = result && result.data;
+            if (data && typeof data.detail === 'string' && data.detail) {
+                return data.detail;
+            }
+            if (result && result.status === 429) {
+                const retry = data && data.retry_after;
+                return retry
+                    ? `Too many attempts. Try again in ${retry} seconds.`
+                    : 'Too many attempts. Try again later.';
+            }
+            return fallback || 'Something went wrong. Please try again.';
+        }
+
+        function setBanner(text, kind) {
+            if (!text) {
+                authBanner.hidden = true;
+                authBanner.textContent = '';
+                authBanner.className = 'auth-banner';
+                return;
+            }
+            authBanner.hidden = false;
+            authBanner.textContent = text;
+            authBanner.className = 'auth-banner' + (kind ? ` ${kind}` : '');
+        }
+
+        function setFormError(el, text) {
+            if (!el) return;
+            if (!text) {
+                el.hidden = true;
+                el.textContent = '';
+                return;
+            }
+            el.hidden = false;
+            el.textContent = text;
+        }
+
+        function setBusy(btn, busy, busyLabel) {
+            if (!btn) return;
+            if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+            btn.disabled = busy;
+            btn.setAttribute('aria-busy', busy ? 'true' : 'false');
+            btn.textContent = busy ? (busyLabel || 'Please wait…') : btn.dataset.label;
+        }
+
+        function authBlocked() {
+            return authState.loaded && authState.auth_required && !authState.user;
+        }
+
+        function applyAuthState() {
+            const blocked = authBlocked();
+            const enabled = authState.loaded && !blocked;
+            questionInput.disabled = !enabled;
+            questionInput.placeholder = blocked
+                ? 'Sign in to ask questions…'
+                : 'Ask a veterinary question...';
+            sendBtn.disabled = !enabled || isStreaming;
+            quizBtn.disabled = !enabled;
+        }
+
+        function renderAccount() {
+            accountArea.innerHTML = '';
+            const user = authState.user;
+            if (!authState.loaded) return;
+
+            if (user) {
+                const chip = document.createElement('div');
+                chip.className = 'account-chip';
+
+                const name = document.createElement('span');
+                name.textContent = user.display_name || user.username || user.email || 'Account';
+                if (user.email) name.title = user.email;
+
+                const badge = document.createElement('span');
+                const role = user.role || 'student';
+                badge.className = `role-badge role-${role}`;
+                badge.textContent = role;
+
+                const signOutBtn = document.createElement('button');
+                signOutBtn.type = 'button';
+                signOutBtn.id = 'signOutBtn';
+                signOutBtn.className = 'btn-text';
+                signOutBtn.textContent = 'Sign out';
+
+                if (role === 'admin') {
+                    const pendingBtn = document.createElement('button');
+                    pendingBtn.type = 'button';
+                    pendingBtn.id = 'pendingBtn';
+                    pendingBtn.className = 'btn-text';
+                    pendingBtn.textContent = 'Pending accounts';
+                    chip.append(name, badge, pendingBtn, signOutBtn);
+                } else {
+                    chip.append(name, badge, signOutBtn);
+                }
+                accountArea.appendChild(chip);
+                return;
+            }
+
+            const openBtn = document.createElement('button');
+            openBtn.type = 'button';
+            openBtn.id = 'openAuthBtn';
+            openBtn.className = 'btn-text';
+            openBtn.textContent = authState.auth_required ? 'Sign in required' : 'Sign in';
+            accountArea.appendChild(openBtn);
+        }
+
+        // Ask the server who we are. On a network/other error we fail open in
+        // the UI only: the backend still enforces authorisation on every route.
+        async function refreshAuthState() {
+            try {
+                const res = await fetch(`${API_BASE}/auth/me`, { credentials: 'same-origin' });
+                if (res.status === 401) {
+                    authState = { loaded: true, user: null, auth_required: true };
+                } else if (res.ok) {
+                    const data = await res.json();
+                    authState = {
+                        loaded: true,
+                        user: data.user || null,
+                        auth_required: !!data.auth_required,
+                    };
+                } else {
+                    authState = { ...authState, loaded: true };
+                }
+            } catch {
+                authState = { ...authState, loaded: true };
+            }
+            renderAccount();
+            applyAuthState();
+        }
+
+        async function restoreChatHistory() {
+            try {
+                const res = await fetch(
+                    `${API_BASE}/history?session_id=${encodeURIComponent(SESSION_ID)}`,
+                    { credentials: 'same-origin' }
+                );
+                if (res.status === 401) {
+                    await handleSessionExpired();
+                    return;
+                }
+                if (!res.ok) throw new Error(`History request failed (${res.status})`);
+                const data = await res.json();
+                if (!Array.isArray(data.history) || data.history.length === 0) return;
+                if (welcomeScreen) welcomeScreen.style.display = 'none';
+                for (const entry of data.history) {
+                    if (typeof entry.content !== 'string') continue;
+                    if (entry.role === 'user') addMessage('user', entry.content);
+                    else if (entry.role === 'assistant') addMessage('bot', entry.content);
+                }
+            } catch (error) {
+                console.error('Could not restore saved conversation:', error);
+                statusText.textContent = 'Could not restore the saved conversation. Start a new chat or retry.';
+            }
+        }
+
+        function showAuthView(view) {
+            if (!AUTH_VIEWS[view]) view = 'login';
+            authView = view;
+            for (const [name, cfg] of Object.entries(AUTH_VIEWS)) {
+                const form = document.getElementById(cfg.form);
+                if (form) form.hidden = name !== view;
+            }
+            authTitle.textContent = AUTH_VIEWS[view].title;
+            const err = document.getElementById(AUTH_VIEWS[view].error);
+            if (err) setFormError(err, '');
+            const first = document.querySelector(`#${AUTH_VIEWS[view].form} input`);
+            if (first) requestAnimationFrame(() => first.focus());
+        }
+
+        function openAuth(view) {
+            setBanner('');
+            authOverlay.hidden = false;
+            showAuthView(view || 'login');
+            requestAnimationFrame(() => {
+                const first = document.querySelector(`#${AUTH_VIEWS[authView].form} input`);
+                (first || authClose).focus();
+            });
+        }
+
+        function closeAuth() {
+            authOverlay.hidden = true;
+            setBanner('');
+            if (!authBlocked()) requestAnimationFrame(() => questionInput.focus());
+        }
+
+        function trapFocus(event) {
+            const nodes = authCard.querySelectorAll(
+                'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+            );
+            const visible = Array.from(nodes).filter(
+                (el) => !el.closest('[hidden]') && el.offsetParent !== null
+            );
+            if (!visible.length) return;
+            const first = visible[0];
+            const last = visible[visible.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        }
+
+        // Clear what is currently on screen and ask the server to drop this
+        // tab's conversation, so a different person at the same browser cannot
+        // read the prior account's chat.
+        async function clearDisplayedChat() {
+            chatContainer.innerHTML = '';
+            if (welcomeScreen) {
+                welcomeScreen.style.display = '';
+                chatContainer.appendChild(welcomeScreen);
+            }
+            try {
+                await fetch(`${API_BASE}/reset`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ session_id: SESSION_ID }),
+                });
+            } catch { /* offline is fine; local view is already cleared */ }
+        }
+
+        async function signOut() {
+            try {
+                await fetch(`${API_BASE}/auth/logout`, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                });
+            } catch { /* ignore: clear locally regardless */ }
+            await clearDisplayedChat();
+            authState = { loaded: true, user: null, auth_required: authState.auth_required };
+            await refreshAuthState();
+            closeAuth();
+            if (authBlocked()) openAuth('login');
+        }
+
+        // Called when a protected request returns 401: the session cookie has
+        // expired or been revoked. Drop the displayed conversation immediately.
+        async function handleSessionExpired() {
+            if (handlingExpiry) return;
+            handlingExpiry = true;
+            try {
+                authState = { loaded: true, user: null, auth_required: true };
+                await clearDisplayedChat();
+                renderAccount();
+                applyAuthState();
+                openAuth('login');
+                setBanner('Your session expired. Please sign in again.', 'warn');
+            } finally {
+                handlingExpiry = false;
+            }
+        }
+
+        async function initAuth() {
+            await refreshAuthState();
+            if (authBlocked()) {
+                openAuth('login');
+            } else if (authState.loaded) {
+                await restoreChatHistory();
+                questionInput.focus();
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Event wiring
+        // ------------------------------------------------------------------
+
+        accountArea.addEventListener('click', (event) => {
+            const btn = event.target.closest('button');
+            if (!btn) return;
+            if (btn.id === 'signOutBtn') signOut();
+            else if (btn.id === 'pendingBtn') openPending();
+            else if (btn.id === 'openAuthBtn') openAuth('login');
+        });
+
+        authCard.addEventListener('click', (event) => {
+            const link = event.target.closest('[data-auth-view]');
+            if (!link) return;
+            setBanner('');
+            showAuthView(link.dataset.authView);
+        });
+
+        authClose.addEventListener('click', closeAuth);
+        authOverlay.addEventListener('mousedown', (event) => {
+            if (event.target === authOverlay) closeAuth();
+        });
+        document.addEventListener('keydown', (event) => {
+            if (authOverlay.hidden) return;
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                closeAuth();
+            } else if (event.key === 'Tab') {
+                trapFocus(event);
+            }
+        });
+
+        // --- Sign in ---
+        loginForm.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (loginSubmit.disabled) return;
+
+            const identifier = loginIdentifier.value.trim();
+            const password = loginPassword.value;
+            const totpCode = loginTotp.value.trim();
+            setFormError(loginError, '');
+
+            if (!identifier) {
+                setFormError(loginError, 'Enter your email or username.');
+                loginIdentifier.focus();
+                return;
+            }
+            if (!password) {
+                setFormError(loginError, 'Enter your password.');
+                loginPassword.focus();
+                return;
+            }
+
+            setBusy(loginSubmit, true, 'Signing in…');
+            try {
+                const body = { identifier, password };
+                if (totpCode) body.totp_code = totpCode;
+                const result = await apiJson('/auth/login', { method: 'POST', body });
+
+                if (result.ok) {
+                    loginForm.reset();
+                    loginTotpGroup.hidden = true;
+                    setBanner('');
+                    closeAuth();
+                    await refreshAuthState();
+                    if (!authBlocked()) questionInput.focus();
+                    return;
+                }
+
+                const detail = errorText(result, 'Sign in failed.');
+                if (/verify your email/i.test(detail)) {
+                    verifyIdentifier.value = identifier;
+                    showAuthView('verify');
+                    setBanner(detail, 'warn');
+                    return;
+                }
+                if (result.status === 401 && /authenticator code/i.test(detail)) {
+                    loginTotpGroup.hidden = false;
+                    setFormError(loginError, detail);
+                    loginTotp.focus();
+                    return;
+                }
+                if (/MFA is not configured/i.test(detail)) {
+                    setFormError(
+                        loginError,
+                        'Administrator sign-in requires two-factor authentication, which is not configured on this server. Contact an administrator.'
+                    );
+                    return;
+                }
+                setFormError(loginError, detail);
+            } catch {
+                setFormError(loginError, 'Cannot reach the server. Check your connection and try again.');
+            } finally {
+                setBusy(loginSubmit, false);
+            }
+        });
+
+        // --- Create account ---
+        registerForm.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (registerSubmit.disabled) return;
+
+            const email = registerEmail.value.trim();
+            const password = registerPassword.value;
+            const username = registerUsername.value.trim();
+            const displayName = registerDisplayName.value.trim();
+            const inviteToken = registerInvite.value.trim();
+            setFormError(registerError, '');
+
+            if (!email) {
+                setFormError(registerError, 'Enter your email address.');
+                registerEmail.focus();
+                return;
+            }
+            if (!password) {
+                setFormError(registerError, 'Choose a password.');
+                registerPassword.focus();
+                return;
+            }
+
+            setBusy(registerSubmit, true, 'Creating account…');
+            try {
+                // Role is intentionally never sent: the backend creates
+                // students unless a valid staff invitation is supplied.
+                const body = { email, password };
+                if (username) body.username = username;
+                if (displayName) body.display_name = displayName;
+                if (inviteToken) body.invite_token = inviteToken;
+
+                const result = await apiJson('/auth/register', { method: 'POST', body });
+                if (!result.ok) {
+                    setFormError(registerError, errorText(result, 'Could not create the account.'));
+                    return;
+                }
+
+                const data = result.data || {};
+                const created = data.user || {};
+                const signInId = created.username || created.email || email;
+                registerForm.reset();
+
+                if (!data.verification_required) {
+                    loginIdentifier.value = signInId;
+                    showAuthView('login');
+                    setBanner('Account created. Sign in with your new password.', '');
+                    return;
+                }
+
+                verifyIdentifier.value = signInId;
+                showAuthView('verify');
+                if (data.verification_by_admin) {
+                    loginIdentifier.value = signInId;
+                    showAuthView('login');
+                    setBanner(
+                        'Account created. Ask an administrator of this computer to verify it, then sign in.',
+                        'warn'
+                    );
+                } else if (data.email_delivery_configured) {
+                    setBanner('Account created. Check your email for a verification link.', '');
+                } else {
+                    setBanner(
+                        'Account created, but this server has no email delivery configured, so no verification email was sent. Ask your administrator for your verification token, then paste it here.',
+                        'warn'
+                    );
+                }
+            } catch {
+                setFormError(registerError, 'Cannot reach the server. Check your connection and try again.');
+            } finally {
+                setBusy(registerSubmit, false);
+            }
+        });
+
+        // --- Verify email ---
+        verifyForm.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (verifySubmit.disabled) return;
+
+            const token = verifyToken.value.trim();
+            setFormError(verifyError, '');
+            if (!token) {
+                setFormError(verifyError, 'Paste the verification token you received.');
+                verifyToken.focus();
+                return;
+            }
+
+            setBusy(verifySubmit, true, 'Verifying…');
+            try {
+                const result = await apiJson('/auth/verify', { method: 'POST', body: { token } });
+                if (!result.ok) {
+                    setFormError(verifyError, errorText(result, 'Verification failed.'));
+                    return;
+                }
+                const user = (result.data && result.data.user) || {};
+                verifyToken.value = '';
+                loginIdentifier.value = user.username || user.email
+                    || verifyIdentifier.value.trim() || loginIdentifier.value;
+                showAuthView('login');
+                setBanner('Email verified. Sign in with your password to continue.', '');
+            } catch {
+                setFormError(verifyError, 'Cannot reach the server. Check your connection and try again.');
+            } finally {
+                setBusy(verifySubmit, false);
+            }
+        });
+
+        resendBtn.addEventListener('click', async () => {
+            if (resendBtn.disabled) return;
+            const identifier = verifyIdentifier.value.trim();
+            setFormError(verifyError, '');
+            if (!identifier) {
+                setFormError(verifyError, 'Enter your email or username first.');
+                verifyIdentifier.focus();
+                return;
+            }
+
+            setBusy(resendBtn, true, 'Requesting…');
+            try {
+                const result = await apiJson('/auth/resend', { method: 'POST', body: { identifier } });
+                if (!result.ok) {
+                    setFormError(verifyError, errorText(result, 'Could not request a verification token.'));
+                    return;
+                }
+                const data = result.data || {};
+                if (data.verification_by_admin) {
+                    setBanner('Ask an administrator of this computer to verify your account, then sign in.', 'warn');
+                } else if (!data.email_delivery_configured) {
+                    setBanner(
+                        'Request received. This server has no email delivery configured; ask an administrator for a verification token.',
+                        'warn'
+                    );
+                } else {
+                    setBanner(
+                        'Request received. If the account needs verification, check your email for a link.',
+                        ''
+                    );
+                }
+            } catch {
+                setFormError(verifyError, 'Cannot reach the server. Check your connection and try again.');
+            } finally {
+                setBusy(resendBtn, false);
+            }
+        });
+
+        // --- Recovery: request ---
+        recoveryRequestForm.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (recoveryRequestSubmit.disabled) return;
+
+            const identifier = recoveryIdentifier.value.trim();
+            setFormError(recoveryRequestError, '');
+            if (!identifier) {
+                setFormError(recoveryRequestError, 'Enter your email or username.');
+                recoveryIdentifier.focus();
+                return;
+            }
+
+            setBusy(recoveryRequestSubmit, true, 'Requesting…');
+            try {
+                const result = await apiJson('/auth/recovery/request', {
+                    method: 'POST',
+                    body: { identifier },
+                });
+                if (!result.ok) {
+                    setFormError(recoveryRequestError, errorText(result, 'Could not request a recovery code.'));
+                    return;
+                }
+                const data = result.data || {};
+                showAuthView('recovery-confirm');
+                if (data.recovery_by_admin) {
+                    setBanner(
+                        'Request received. Ask an administrator of this computer for a reset code, then enter it below.',
+                        'warn'
+                    );
+                } else if (!data.email_delivery_configured) {
+                    setBanner(
+                        'Request received. This server has no email delivery configured; ask an administrator for a recovery code.',
+                        'warn'
+                    );
+                } else {
+                    setBanner(
+                        'Request received. If that account exists, recovery instructions were sent.',
+                        ''
+                    );
+                }
+            } catch {
+                setFormError(recoveryRequestError, 'Cannot reach the server. Check your connection and try again.');
+            } finally {
+                setBusy(recoveryRequestSubmit, false);
+            }
+        });
+
+        // --- Recovery: confirm ---
+        recoveryConfirmForm.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (recoveryConfirmSubmit.disabled) return;
+
+            const token = recoveryToken.value.trim();
+            const newPassword = recoveryPassword.value;
+            setFormError(recoveryConfirmError, '');
+            if (!token) {
+                setFormError(recoveryConfirmError, 'Enter the recovery code.');
+                recoveryToken.focus();
+                return;
+            }
+            if (!newPassword) {
+                setFormError(recoveryConfirmError, 'Choose a new password.');
+                recoveryPassword.focus();
+                return;
+            }
+
+            setBusy(recoveryConfirmSubmit, true, 'Updating…');
+            try {
+                const result = await apiJson('/auth/recovery/confirm', {
+                    method: 'POST',
+                    body: { token, new_password: newPassword },
+                });
+                if (!result.ok) {
+                    setFormError(recoveryConfirmError, errorText(result, 'Could not update the password.'));
+                    return;
+                }
+                const identifier = recoveryIdentifier.value.trim();
+                recoveryConfirmForm.reset();
+                if (identifier) loginIdentifier.value = identifier;
+                showAuthView('login');
+                setBanner('Password updated. Sign in with your new password.', '');
+            } catch {
+                setFormError(recoveryConfirmError, 'Cannot reach the server. Check your connection and try again.');
+            } finally {
+                setBusy(recoveryConfirmSubmit, false);
+            }
+        });
+
+        const accountLink = new URLSearchParams(window.location.hash.slice(1));
+        const verificationLinkToken = accountLink.get('verify_token');
+        const recoveryLinkToken = accountLink.get('recovery_token');
+        if (verificationLinkToken || recoveryLinkToken) {
+            history.replaceState(null, document.title, window.location.pathname + window.location.search);
+            if (verificationLinkToken) {
+                verifyToken.value = verificationLinkToken;
+                openAuth('verify');
+                setBanner('Verification link loaded. Choose “Verify email” to continue.', '');
+            } else {
+                recoveryToken.value = recoveryLinkToken;
+                openAuth('recovery-confirm');
+                setBanner('Recovery link loaded. Choose a new password to continue.', '');
+            }
         }
     </script>
 </body>

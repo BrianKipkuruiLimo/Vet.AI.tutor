@@ -49,6 +49,23 @@ def test_prefixes_off_and_unknown_models():
     assert prefixes_for("qwen3-embedding:0.6b", "auto")[0].startswith("Instruct:")
 
 
+def test_ollama_embeddings_use_shared_concurrency_limit(monkeypatch):
+    import threading
+    import pytest
+
+    import vet_ai_tutor.llm_adapter as adapter
+    from vet_ai_tutor.embeddings import BoundedEmbeddings
+    from vet_ai_tutor.llm_adapter import ModelBusyError
+
+    slots = threading.BoundedSemaphore(1)
+    slots.acquire()
+    monkeypatch.setattr(adapter, "_MODEL_SLOTS", slots)
+    monkeypatch.setattr(adapter, "OLLAMA_QUEUE_TIMEOUT", 0.001)
+    with pytest.raises(ModelBusyError):
+        BoundedEmbeddings(RecordingEmbeddings()).embed_query("question")
+    slots.release()
+
+
 def test_index_profile_mismatch_is_reported(tmp_path):
     from vet_ai_tutor.embeddings import check_index_profile, embedding_profile, write_index_info
     assert "no index_info.json" in check_index_profile(str(tmp_path))
@@ -92,11 +109,52 @@ def test_stream_passes_normal_answers_through():
     assert list(OllamaAdapter(StreamingLLM(chunks)).stream("q")) == chunks
 
 
+def test_stream_fallback_does_not_acquire_model_slot_twice(monkeypatch):
+    import threading
+
+    import vet_ai_tutor.llm_adapter as adapter
+
+    class InvokeOnly:
+        def invoke(self, prompt):
+            return "answer"
+
+    monkeypatch.setattr(adapter, "_MODEL_SLOTS", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(adapter, "OLLAMA_QUEUE_TIMEOUT", 0.001)
+    assert list(adapter.OllamaAdapter(InvokeOnly()).stream("q")) == ["answer"]
+
+
+def test_ollama_client_uses_api_key_and_separate_connect_timeout(monkeypatch):
+    import vet_ai_tutor.llm_adapter as adapter
+
+    monkeypatch.setattr(adapter, "OLLAMA_API_KEY", "test-token")
+    monkeypatch.setattr(adapter, "LLM_TIMEOUT", 30.0)
+    monkeypatch.setattr(adapter, "OLLAMA_CONNECT_TIMEOUT", 2.0)
+    client_kwargs = adapter.ollama_client_kwargs()
+    assert client_kwargs["headers"] == {"Authorization": "Bearer test-token"}
+    assert client_kwargs["timeout"].connect == 2.0
+    assert client_kwargs["timeout"].read == 30.0
+
+
+def test_ollama_request_failures_are_reported_as_unavailable():
+    import pytest
+    from ollama import RequestError
+
+    from vet_ai_tutor.llm_adapter import ModelUnavailableError, run_model_call
+
+    def failed_request():
+        raise RequestError("connection refused")
+
+    with pytest.raises(ModelUnavailableError) as error:
+        run_model_call(failed_request)
+    assert "connection refused" not in str(error.value)
+
+
 def test_build_llm_disables_qwen3_thinking_and_sets_timeout():
     from vet_ai_tutor.llm_adapter import build_llm
     llm = build_llm("qwen3:1.7b")._llm
     assert llm.reasoning is False
-    assert llm.client_kwargs["timeout"] > 0
+    assert llm.client_kwargs["timeout"].read > 0
+    assert llm.client_kwargs["timeout"].connect > 0
     assert build_llm("llama3.2:3b")._llm.reasoning is None
 
 
@@ -112,25 +170,25 @@ class Doc:
 
 def test_evaluation_matches_by_source_and_page():
     ev = load_script("evaluate_retrieval")
-    item = {"question": "q", "source": "raw_notes/dairy.pdf", "page": 4}
+    item = {"question": "q", "sources": [{"file": "raw_notes/dairy.pdf", "page": 4}]}
     docs = [Doc("x", "other.pdf", 4), Doc("x", "dairy.pdf", 2), Doc("x", "dairy.pdf", 4)]
-    assert ev.first_relevant_rank(docs, item, 0.5) == 3
+    assert ev.first_relevant_rank(docs, item) == 3
 
 
-def test_evaluation_answer_overlap_fallback():
+def test_evaluation_without_source_labels_is_not_scored():
     ev = load_script("evaluate_retrieval")
-    item = {"question": "q", "answer": "Heat, redness, swelling, pain and loss of function."}
-    docs = [Doc("Cardiac output depends on heart rate."),
-            Doc("Inflammation signs: heat, redness, swelling, pain, loss of function.")]
-    assert ev.first_relevant_rank(docs, item, 0.5) == 2
+    item = {"question": "q", "answer": "Heat, redness, swelling, pain and loss of function.", "sources": []}
+    docs = [Doc("Inflammation signs: heat, redness, swelling, pain, loss of function.")]
+    assert ev.first_relevant_rank(docs, item) is None
 
 
 def test_evaluation_summary_metrics():
     ev = load_script("evaluate_retrieval")
-    summary = ev.summarize([1, 2, None, 6], k=5)
-    assert summary["hits"] == 2
-    assert summary["recall_at_k"] == 0.5
-    assert abs(summary["mrr"] - (1 + 0.5 + 1 / 6) / 4) < 1e-9
+    summary = ev.score({1: 1, 2: 2, 3: None, 4: 6})
+    assert summary["questions"] == 4
+    assert summary["recall@5"] == 0.5
+    assert summary["recall@20"] == 0.75
+    assert abs(summary["mrr"] - (1 + 0.5 + 1 / 6) / 4) < 1e-4
 
 
 def test_draft_metadata_needs_review(tmp_path):
@@ -202,13 +260,49 @@ def test_review_choice_records_source_and_page():
     assert review.apply_choice(missed, "n", candidates) and missed["retrieval_missed"]
 
 
+def test_review_golden_items_write_sources_list(tmp_path):
+    review = load_script("review_qa_sources")
+    path = tmp_path / "golden_v2.json"
+    review.save_data(path, {"review_status": "pending_vet_review",
+                            "items": [{"id": "q1", "question": "Q", "answer": "A", "sources": []}]})
+    document, items = review.load_data(path)
+    assert review.needs_review(items[0], review_all=False)
+    assert review.apply_choice(items[0], "1", [Doc("t", "dairy.pdf", 4)], sources_style=True)
+    assert items[0]["sources"] == [{"file": "dairy.pdf", "page": 4}]
+    assert "source" not in items[0]
+    review.save_data(path, document)
+    assert json.loads(path.read_text())["items"][0]["sources"] == [{"file": "dairy.pdf", "page": 4}]
+
+
+def test_review_none_clears_rejected_label(tmp_path):
+    review = load_script("review_qa_sources")
+    ev = load_script("evaluate_retrieval")
+    item = {"id": "q1", "question": "Q", "answer": "A", "source": "old.pdf", "page": 1,
+            "sources": [{"file": "old.pdf", "page": 1}]}
+    assert review.apply_choice(item, "n", [], sources_style=True)
+    assert item["sources"] == [] and item["retrieval_missed"]
+    assert "source" not in item and "page" not in item
+    path = tmp_path / "golden_v2.json"
+    review.save_data(path, {"items": [item]})
+    _, loaded = ev.load_items(path)
+    assert loaded[0]["sources"] == []
+    assert not ev.is_relevant(Doc("x", "old.pdf", 1), loaded[0])
+
+
+def test_review_legacy_repick_drops_stale_sources_list():
+    review = load_script("review_qa_sources")
+    item = {"id": "q1", "sources": [{"file": "stale.pdf", "page": 2}]}
+    assert review.apply_choice(item, "1", [Doc("t", "fresh.pdf", 9)], sources_style=False)
+    assert item["source"] == "fresh.pdf" and item["page"] == 9 and "sources" not in item
+
+
 def test_review_session_saves_progress(tmp_path, monkeypatch):
     review = load_script("review_qa_sources")
     path = tmp_path / "qa.json"
     items = [{"id": "q1", "question": "Q1", "answer": "A1"},
              {"id": "q2", "question": "Q2", "answer": "A2", "source": "x.pdf"},
              {"id": "q3", "question": "Q3", "answer": "A3"}]
-    review.save_items(path, items)
+    review.save_data(path, items)
     answers = iter(["1", "q"])
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
     done = review.review(items, lambda q, n: [Doc("text", "notes.pdf", 2)], path, 3, review_all=False)

@@ -48,6 +48,15 @@ def test_flagged_injection_text_blocks_ingestion(tmp_path):
         ingestor.ingest_file(str(staged), embeddings=None, db=object())
 
 
+def test_xml_document_loader_rejects_entity_declarations():
+    from defusedxml.common import EntitiesForbidden
+    from vet_ai_tutor.ingestion.loaders import _xml_paragraphs
+
+    xml = b'<!DOCTYPE root [<!ENTITY x "expanded">]><root><p>&x;</p></root>'
+    with pytest.raises(EntitiesForbidden):
+        _xml_paragraphs(xml, "p", "t")
+
+
 def test_hidden_html_is_removed_and_injection_flagged():
     from bs4 import BeautifulSoup
     harvester = load_script("harvester")
@@ -72,6 +81,69 @@ def test_approved_record_requires_complete_provenance(tmp_path):
     staged.write_text(json.dumps({"status": "approved", "extracted_data": {}}), encoding="utf-8")
     with pytest.raises(ValueError, match="incomplete provenance"):
         ingestor.ingest_file(str(staged), embeddings=None, db=object())
+
+
+def test_indexer_refuses_faiss_pickle_by_default(tmp_path, monkeypatch):
+    from vet_ai_tutor.ingestion import indexer
+
+    class FakeFAISS:
+        @classmethod
+        def load_local(cls, *args, **kwargs):
+            raise AssertionError("must not deserialize while the safety setting is off")
+
+    (tmp_path / "index.faiss").write_bytes(b"fixture")
+    monkeypatch.setattr(indexer, "vectorstore_class", lambda: (FakeFAISS, "faiss"))
+    monkeypatch.setattr(indexer, "ALLOW_FAISS_DESERIALIZATION", False)
+
+    with pytest.raises(RuntimeError, match="FAISS deserialization is disabled"):
+        indexer.open_vectorstore(None, str(tmp_path))
+
+
+def test_indexer_uses_explicit_faiss_trust_setting(tmp_path, monkeypatch, keypair):
+    from vet_ai_tutor.ingestion import indexer
+    from vet_ai_tutor.signing import sign_faiss_index
+
+    class FakeFAISS:
+        @classmethod
+        def load_local(cls, path, embeddings, *, allow_dangerous_deserialization):
+            return path, embeddings, allow_dangerous_deserialization
+
+    (tmp_path / "index.faiss").write_bytes(b"fixture")
+    (tmp_path / "index.pkl").write_bytes(b"serialized fixture")
+    _, public = keypair
+    sign_faiss_index(tmp_path, keypair[0])
+    monkeypatch.setattr(indexer, "vectorstore_class", lambda: (FakeFAISS, "faiss"))
+    monkeypatch.setattr(indexer, "ALLOW_FAISS_DESERIALIZATION", True)
+    monkeypatch.setattr(indexer, "PATCH_PUBLIC_KEY_PATH", str(public))
+
+    assert indexer.open_vectorstore("embeddings", str(tmp_path)) == (
+        str(tmp_path), "embeddings", True,
+    )
+
+
+def test_indexer_rejects_tampered_faiss_before_deserialization(tmp_path, monkeypatch, keypair):
+    from vet_ai_tutor.ingestion import indexer
+
+    class FakeFAISS:
+        loaded = False
+
+        @classmethod
+        def load_local(cls, *args, **kwargs):
+            cls.loaded = True
+            raise AssertionError("tampered artifacts must not be deserialized")
+
+    (tmp_path / "index.faiss").write_bytes(b"fixture")
+    (tmp_path / "index.pkl").write_bytes(b"serialized fixture")
+    from vet_ai_tutor.signing import sign_faiss_index
+    sign_faiss_index(tmp_path, keypair[0])
+    (tmp_path / "index.pkl").write_bytes(b"tampered")
+    monkeypatch.setattr(indexer, "vectorstore_class", lambda: (FakeFAISS, "faiss"))
+    monkeypatch.setattr(indexer, "ALLOW_FAISS_DESERIALIZATION", True)
+    monkeypatch.setattr(indexer, "PATCH_PUBLIC_KEY_PATH", str(keypair[1]))
+
+    with pytest.raises(ValueError, match="do not match"):
+        indexer.open_vectorstore("embeddings", str(tmp_path))
+    assert not FakeFAISS.loaded
 
 
 def make_patch(path, rel="chroma.sqlite3", content=b"new index", expected=None, backend="chroma",
@@ -177,6 +249,26 @@ def test_create_patch_requires_signing_key(tmp_path):
     creator = load_script("create_data_patch")
     with pytest.raises(ValueError, match="Signing key not found"):
         creator.create_patch("v1", str(tmp_path), signing_key=tmp_path / "missing.pem")
+
+
+def test_offline_bundle_refuses_missing_or_invalid_public_key(tmp_path, monkeypatch):
+    builder = load_script("build_offline_bundle")
+    key_path = tmp_path / "missing-public.pem"
+    monkeypatch.setattr(builder, "project_path", lambda _: str(key_path))
+
+    with pytest.raises(ValueError, match="Trusted patch public key is missing"):
+        builder.build(str(tmp_path / "bundle.zip"), str(tmp_path / "models"), str(tmp_path / "installer"))
+    assert not (tmp_path / "bundle.zip").exists()
+
+    from vet_ai_tutor.signing import generate_keypair
+    private_key = tmp_path / "private.pem"
+    generate_keypair(private_key, key_path)
+    monkeypatch.setattr(builder, "project_path", lambda _: str(key_path))
+    builder.validate_public_key(key_path)
+
+    key_path.write_text("not a public key", encoding="utf-8")
+    with pytest.raises(ValueError):
+        builder.build(str(tmp_path / "bundle.zip"), str(tmp_path / "models"), str(tmp_path / "installer"))
 
 
 def test_patch_replacement_keeps_backup_and_replaces_atomically(tmp_path, monkeypatch, keypair):

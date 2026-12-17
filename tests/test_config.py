@@ -19,7 +19,7 @@ def load(env_file=None, **env):
 
 def test_defaults_match_constants():
     s = load()
-    assert s.llm_model == "qwen3:1.7b"
+    assert s.llm_model == "qwen2.5:0.5b"
     assert s.retriever_k == 5 and s.chunk_size == 600
     assert s.offline_only is True and s.use_reranker is False
     assert s.cors_origins == "http://localhost:8000,http://127.0.0.1:8000"
@@ -34,6 +34,23 @@ def test_environment_variables_are_typed(monkeypatch):
     assert s.retriever_k == 8 and s.llm_reasoning is True
     assert s.embedding_prefixes == "off"
     assert s.cors_origins == "http://localhost:9000,http://127.0.0.1:9000"
+
+
+def test_platform_port_is_used_unless_vet_api_port_is_set(monkeypatch):
+    monkeypatch.setenv("PORT", "10000")
+    monkeypatch.delenv("VET_API_PORT", raising=False)
+    assert load().api_port == 10000
+    monkeypatch.setenv("VET_API_PORT", "9000")
+    assert load().api_port == 9000
+
+
+def test_sync_url_safety_only_allows_http_for_localhost_or_explicit_test_setting():
+    settings = load(sync_allow_insecure=True)
+    assert settings._url_is_safe("https://sync.example.org")
+    assert settings._url_is_safe("http://127.0.0.1:8000")
+    assert settings._url_is_safe("http://sync.example.org")
+    assert not settings._url_is_safe("file:///etc/passwd")
+    assert not settings._url_is_safe("http://user:pass@sync.example.org")
 
 
 @pytest.mark.parametrize("name, value, message", [
@@ -59,6 +76,46 @@ def test_cross_field_rules(monkeypatch):
     monkeypatch.setenv("VET_RETRIEVAL_CANDIDATES", "5")
     with pytest.raises(ValueError, match="VET_RETRIEVAL_CANDIDATES"):
         load()
+
+
+def test_cloud_profile_requires_production_security_settings():
+    settings = load(
+        deployment_profile="cloud", auth_mode="required", api_host="0.0.0.0",
+        api_reload=False, auth_cookie_secure="always",
+        cors_origins="https://tutor.example.org", admin_token="x" * 40,
+        email_delivery="smtp", account_public_url="https://tutor.example.org",
+        smtp_host="smtp.example.org", smtp_from="no-reply@example.org", smtp_starttls=True,
+        ollama_base_url="https://ollama.example.org", ollama_api_key="model-secret",
+    )
+    assert settings.deployment_profile == "cloud"
+
+
+@pytest.mark.parametrize("override, message", [
+    ({"auth_mode": "auto"}, "VET_AUTH_MODE"),
+    ({"cors_origins": "*"}, "VET_CORS_ORIGINS"),
+    ({"auth_cookie_secure": "auto"}, "VET_AUTH_COOKIE_SECURE"),
+    ({"api_reload": True}, "VET_API_HOST"),
+    ({"admin_token": "short"}, "VET_ADMIN_TOKEN"),
+    ({"dev_echo_tokens": True}, "Development token echo"),
+    ({"sync_allow_insecure": True}, "insecure sync"),
+    ({"email_delivery": "disabled"}, "SMTP delivery"),
+    ({"smtp_starttls": False}, "SMTP delivery"),
+    ({"ollama_api_key": ""}, "HTTPS Ollama URL"),
+    ({"ollama_base_url": "http://ollama.example.org"}, "HTTPS Ollama URL"),
+])
+def test_cloud_profile_rejects_insecure_overrides(override, message):
+    settings = {
+        "deployment_profile": "cloud", "auth_mode": "required", "api_host": "0.0.0.0",
+        "api_reload": False, "auth_cookie_secure": "always",
+        "cors_origins": "https://tutor.example.org", "admin_token": "x" * 40,
+        "email_delivery": "smtp", "account_public_url": "https://tutor.example.org",
+        "smtp_host": "smtp.example.org", "smtp_from": "no-reply@example.org",
+        "smtp_starttls": True,
+        "ollama_base_url": "https://ollama.example.org", "ollama_api_key": "model-secret",
+    }
+    settings.update(override)
+    with pytest.raises(ValueError, match=message):
+        load(**settings)
 
 
 def test_env_file_is_read_and_environment_wins(tmp_path, monkeypatch):
@@ -91,6 +148,42 @@ def test_admin_token_is_masked():
     assert "s3cret" not in str(rows)
 
 
+def test_smtp_password_is_masked():
+    rows = {name: value for name, value, _ in config.describe(
+        load(smtp_password="smtp-secret"), environ={}, env_file=None,
+    )}
+    assert rows["VET_SMTP_PASSWORD"] == "(set)"
+    assert "smtp-secret" not in str(rows)
+
+
+def test_nodemailer_token_is_masked():
+    rows = {name: value for name, value, _ in config.describe(
+        load(nodemailer_token="node-secret"), environ={}, env_file=None,
+    )}
+    assert rows["VET_NODEMAILER_TOKEN"] == "(set)"
+    assert "node-secret" not in str(rows)
+
+
+def test_nodemailer_requires_local_url_and_shared_secret():
+    with pytest.raises(ValueError, match="VET_NODEMAILER_URL"):
+        load(
+            email_delivery="nodemailer",
+            account_public_url="http://localhost:8000",
+            smtp_host="smtp.example.org",
+            smtp_from="no-reply@example.org",
+            nodemailer_url="https://smtp.example.org",
+            nodemailer_token="x" * 32,
+        )
+    with pytest.raises(ValueError, match="VET_NODEMAILER_TOKEN"):
+        load(
+            email_delivery="nodemailer",
+            account_public_url="http://localhost:8000",
+            smtp_host="smtp.example.org",
+            smtp_from="no-reply@example.org",
+            nodemailer_token="short",
+        )
+
+
 def test_env_example_documents_every_setting():
     text = config.env_example()
     for field, info in config.Settings.model_fields.items():
@@ -98,3 +191,4 @@ def test_env_example_documents_every_setting():
         assert info.description in text
     assert "s3cret" not in text
     assert "# VET_OFFLINE_ONLY=1" in text and "# VET_ADMIN_TOKEN=\n" in text
+    assert "# VET_API_PORT=\n" in text

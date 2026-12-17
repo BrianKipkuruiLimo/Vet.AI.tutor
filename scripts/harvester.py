@@ -36,14 +36,14 @@ logger = logging.getLogger(__name__)
 
 # Ensure project root is on path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from vet_ai_tutor.config import LLM_MODEL  # noqa: E402
+from vet_ai_tutor.config import HARVEST_LOG_FILE, LLM_MODEL  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
 PROJECT_ROOT = os.path.join(os.path.dirname(__file__), "..")
 STAGING_DIR = os.path.join(PROJECT_ROOT, "data", "staging")
-HARVEST_LOG = os.path.join(PROJECT_ROOT, "data", "staging", "harvest_log.json")
+HARVEST_LOG = os.path.join(PROJECT_ROOT, "data", "staging", HARVEST_LOG_FILE)
 
 
 # Whitelist checks live in the ingestion package; re-exported for callers and tests.
@@ -246,7 +246,7 @@ def save_to_staging(
     os.makedirs(STAGING_DIR, exist_ok=True)
 
     # Create a unique filename based on species + URL hash
-    url_hash = hashlib.md5(source_url.encode()).hexdigest()[:8]
+    url_hash = hashlib.md5(source_url.encode(), usedforsecurity=False).hexdigest()[:8]
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     filename = f"{species}_{url_hash}_{timestamp}.json"
     filepath = os.path.join(STAGING_DIR, filename)

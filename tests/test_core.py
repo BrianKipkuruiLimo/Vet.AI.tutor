@@ -182,6 +182,14 @@ class TestHistoryManagement:
         h.append(("user", "q2"))
         assert len(t.history) == 1  # original unmodified
 
+    def test_restore_history_only_seeds_an_empty_session(self):
+        t = _make_tutor()
+        persisted = [("user", "q1"), ("assistant", "a1")]
+        assert t.restore_history("restored-session", persisted)
+        assert t.get_history("restored-session") == persisted
+        assert not t.restore_history("restored-session", [("user", "stale")])
+        assert t.get_history("restored-session") == persisted
+
     def test_history_is_trimmed(self):
         t = _make_tutor()
         # Fill history beyond MAX_HISTORY
@@ -240,6 +248,15 @@ class TestAskStream:
         tokens = list(t.ask_stream("Hello", k=1))
         assert len(tokens) == 1
         assert "Vet AI Tutor" in tokens[0][0]
+
+    def test_stream_sends_sources_before_first_token(self):
+        t = _make_tutor(db=FakeDB([FakeDoc("Milk fever content", "dairy.pdf", 5)]))
+        chunks = list(t.ask_stream("What is milk fever?", k=1, remember=False))
+        first_token, first_docs = chunks[0]
+        # Retrieval is done before generation: sources arrive with an empty token
+        assert first_token == ""
+        assert first_docs and first_docs[0].metadata["source"] == "dairy.pdf"
+        assert "".join(c for c, _ in chunks).strip()  # the real answer follows
 
     def test_stream_uses_cache(self):
         llm = FakeLLM()

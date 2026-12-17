@@ -13,7 +13,9 @@ from langchain_core.embeddings import Embeddings
 
 from vet_ai_tutor.config import (
     EMBEDDING_BACKEND, EMBEDDING_MODEL, EMBEDDING_PREFIXES, OFFLINE_ONLY,
+    OLLAMA_BASE_URL,
 )
+from vet_ai_tutor.llm_adapter import ollama_client_kwargs, run_model_call
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +70,19 @@ class PrefixedEmbeddings(Embeddings):
         return self._base.embed_query(self.query_prefix + text)
 
 
+class BoundedEmbeddings(Embeddings):
+    """Apply the shared Ollama concurrency limit to embedding requests."""
+
+    def __init__(self, base: Embeddings):
+        self._base = base
+
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        return run_model_call(self._base.embed_documents, texts)
+
+    def embed_query(self, text: str) -> List[float]:
+        return run_model_call(self._base.embed_query, text)
+
+
 def _with_prefixes(base: Embeddings, model: str) -> Embeddings:
     query_prefix, document_prefix = prefixes_for(model)
     if not (query_prefix or document_prefix):
@@ -87,7 +102,12 @@ def load_embeddings(
     if embedding_backend == "ollama":
         try:
             from langchain_ollama import OllamaEmbeddings
-            emb = OllamaEmbeddings(model=embedding_model)
+            kwargs: dict[str, Any] = {
+                "model": embedding_model, "client_kwargs": ollama_client_kwargs(),
+            }
+            if OLLAMA_BASE_URL:
+                kwargs["base_url"] = OLLAMA_BASE_URL
+            emb = BoundedEmbeddings(OllamaEmbeddings(**kwargs))
             # Quick smoke-test — if Ollama is not running this raises immediately
             emb.embed_query("test")
             logger.info("OllamaEmbeddings loaded: model=%s", embedding_model)
@@ -117,18 +137,22 @@ def load_embeddings(
 
     # Use a lightweight model if falling back from Ollama
     hf_model = embedding_model if embedding_backend == "huggingface" else "sentence-transformers/all-MiniLM-L6-v2"
-    try:
-        emb = HFEmbeddings(model_name=hf_model, model_kwargs={"local_files_only": True})
-        logger.info("HuggingFaceEmbeddings loaded from cache: %s", hf_model)
+
+    def _load_hf(local_only: bool) -> Embeddings:
+        kwargs = {"model_kwargs": {"local_files_only": True}} if local_only else {}
+        emb = HFEmbeddings(model_name=hf_model, **kwargs)
+        logger.info("HuggingFaceEmbeddings %s: %s",
+                    "loaded from cache" if local_only else "downloaded", hf_model)
         return _with_prefixes(emb, hf_model)
+
+    try:
+        return _load_hf(local_only=True)
     except Exception:
         if OFFLINE_ONLY:
             logger.error("Offline mode: Hugging Face embedding model is not cached locally.")
             return None
     try:
-        emb = HFEmbeddings(model_name=hf_model)
-        logger.info("HuggingFaceEmbeddings downloaded: %s", hf_model)
-        return _with_prefixes(emb, hf_model)
+        return _load_hf(local_only=False)
     except Exception as e:
         logger.error("HuggingFaceEmbeddings failed: %s", e)
         return None

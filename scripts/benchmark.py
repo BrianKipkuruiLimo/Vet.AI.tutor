@@ -13,6 +13,8 @@ import sys
 import time
 import platform
 import subprocess
+import math
+from concurrent.futures import ThreadPoolExecutor
 
 # Ensure project root is on path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -159,6 +161,55 @@ def grade_answer(expected: str, actual: str, embeddings=None) -> dict:
     }
 
 
+def percentile(values: list[float], quantile: float):
+    """Return a nearest-rank percentile, or None when no measurements exist."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    return round(ordered[max(0, math.ceil(quantile * len(ordered)) - 1)], 3)
+
+
+def required_fact_recall(required_facts: list[str], answer: str):
+    """Measure exact coverage of reviewer-supplied required facts."""
+    facts = [fact.strip().casefold() for fact in required_facts if fact.strip()]
+    if not facts:
+        return None
+    answer = answer.casefold()
+    return round(sum(fact in answer for fact in facts) / len(facts), 4)
+
+
+def timed_stream_answer(tutor, question: str) -> dict:
+    """Measure user-visible first answer and completion times for one question."""
+    from vet_ai_tutor.core import Replacement
+
+    started = time.perf_counter()
+    first_answer = None
+    answer_parts = []
+    docs = []
+    error = None
+    try:
+        for token, retrieved in tutor.ask_stream(question, remember=False):
+            if retrieved and not docs:
+                docs = retrieved
+            if isinstance(token, Replacement):
+                # A later sentence failed the checks: the shown text was withdrawn.
+                answer_parts = [str(token)]
+            elif token:
+                if first_answer is None:
+                    first_answer = time.perf_counter() - started
+                answer_parts.append(str(token))
+    except Exception as exc:
+        error = str(exc)
+    completed = time.perf_counter() - started
+    return {
+        "answer": "".join(answer_parts) if error is None else f"ERROR: {error}",
+        "docs": docs,
+        "ttft_seconds": first_answer if first_answer is not None else completed,
+        "complete_seconds": completed,
+        "error": error,
+    }
+
+
 # ---------------------------------------------------------------------------
 # 5. Main benchmark
 # ---------------------------------------------------------------------------
@@ -167,10 +218,15 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Benchmark answer quality and speed.")
     parser.add_argument("--qa", default=os.path.join("data", "eval", "qa_pairs.json"))
     parser.add_argument("--limit", type=int, help="only the first N questions (quick check)")
+    parser.add_argument("--concurrency", type=int, default=1,
+                        help="number of simultaneous questions (default: 1)")
     parser.add_argument("--ragas", action="store_true",
                         help="also score with RAGAS using a local judge model (slow; needs `uv sync --group eval`)")
     parser.add_argument("--judge-model", default="qwen3:4b", help="Ollama model used as the RAGAS judge")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.concurrency < 1:
+        parser.error("--concurrency must be at least 1")
+    return args
 
 
 def main(argv=None):
@@ -221,7 +277,8 @@ def main(argv=None):
         sys.exit(1)
 
     with open(qa_path, encoding="utf-8") as f:
-        qa_pairs = json.load(f)[: args.limit]
+        data = json.load(f)
+    qa_pairs = (data.get("items", []) if isinstance(data, dict) else data)[: args.limit]
 
     total = len(qa_pairs)
     print(f"\n📝 Running {total} questions through the full RAG pipeline...")
@@ -235,32 +292,40 @@ def main(argv=None):
     checks = []
     ragas_rows = []
     times = []
+    ttft_times = []
+    depth_scores = []
+    failed = 0
     correct = 0
     partial = 0
     incorrect = 0
 
-    for i, qa in enumerate(qa_pairs, 1):
+    with ThreadPoolExecutor(max_workers=args.concurrency) as executor:
+        measurements = list(executor.map(
+            lambda qa: timed_stream_answer(tutor, qa["question"]), qa_pairs,
+        ))
+
+    for i, (qa, measurement) in enumerate(zip(qa_pairs, measurements, strict=True), 1):
         qid = qa.get("id", f"q{i}")
         question = qa["question"]
         expected = qa["answer"]
 
         print(f"\n[{i}/{total}] {qid}: {question[:70]}...")
-
-        # Time the full ask() call
-        t0 = time.time()
-        try:
-            answer, docs = tutor.ask(question, remember=False)
-        except Exception as e:
-            answer = f"ERROR: {e}"
-            docs = []
-        elapsed = time.time() - t0
+        answer = measurement["answer"]
+        docs = measurement["docs"]
+        elapsed = measurement["complete_seconds"]
+        ttft = measurement["ttft_seconds"]
         times.append(elapsed)
+        ttft_times.append(ttft)
+        failed += measurement["error"] is not None
 
         # Grade
         grade = grade_answer(expected, answer, embeddings)
         passages = [getattr(d, "page_content", "") for d in docs]
         check = check_answer(question, answer, expected, passages)
         checks.append(check)
+        depth_score = required_fact_recall(qa.get("required_facts") or [], answer)
+        if depth_score is not None:
+            depth_scores.append(depth_score)
         ragas_rows.append({"user_input": question, "response": answer,
                            "retrieved_contexts": passages, "reference": expected})
 
@@ -297,6 +362,9 @@ def main(argv=None):
             "actual_answer": answer[:500],
             "num_sources": len(docs),
             "time_seconds": round(elapsed, 2),
+            "ttft_seconds": round(ttft, 3),
+            "required_fact_recall": depth_score,
+            "error": measurement["error"],
             **grade,
             "checks": check,
         }
@@ -319,11 +387,13 @@ def main(argv=None):
     avg_combined = sum(r["combined_score"] for r in results) / len(results) if results else 0
     avg_semantic = sum(r["semantic_sim"] for r in results) / len(results) if results else 0
     avg_kw = sum(r["keyword_f1"] for r in results) / len(results) if results else 0
+    avg_depth = sum(depth_scores) / len(depth_scores) if depth_scores else None
     check_summary = summarize_checks(checks)
 
     def pct(value):
         return "n/a" if value is None else f"{value:.0%}"
 
+    failure_rate = f"{failed / total:.1%}" if total else "n/a"
     print(f"""
   Accuracy:
     ✅ Correct:    {correct}/{total}  ({accuracy:.1f}%)
@@ -341,12 +411,17 @@ def main(argv=None):
     Invalid citations:      {check_summary['answers_with_invalid_citations']} answer(s)
     Key-term recall:        {pct(check_summary['mean_key_term_recall'])}
     Grounding in sources:   {pct(check_summary['mean_grounding'])}
+    Required-fact recall:   {pct(avg_depth)} across {len(depth_scores)} reviewed items
 
   Timing:
     Total time:    {total_time:.1f}s
     Avg per Q:     {avg_time:.1f}s
     Fastest:       {min_time:.1f}s
     Slowest:       {max_time:.1f}s
+    TTFT p50/p95:  {percentile(ttft_times, 0.50)}s / {percentile(ttft_times, 0.95)}s
+    Complete p50/p95: {percentile(times, 0.50)}s / {percentile(times, 0.95)}s
+    Failure rate:  {failed}/{total} ({failure_rate})
+    Concurrency:   {args.concurrency}
 
   System:
     CPU:           {specs.get('cpu_model', 'unknown')}
@@ -379,6 +454,15 @@ def main(argv=None):
             "min_time_seconds": round(min_time, 2),
             "max_time_seconds": round(max_time, 2),
             "init_time_seconds": round(init_time, 1),
+            "ttft_p50_seconds": percentile(ttft_times, 0.50),
+            "ttft_p95_seconds": percentile(ttft_times, 0.95),
+            "complete_p50_seconds": percentile(times, 0.50),
+            "complete_p95_seconds": percentile(times, 0.95),
+            "failure_count": failed,
+            "failure_rate": round(failed / total, 4) if total else None,
+            "concurrency": args.concurrency,
+            "required_fact_recall": round(avg_depth, 4) if avg_depth is not None else None,
+            "items_with_required_facts": len(depth_scores),
         },
         "answer_checks": check_summary,
         "results": results,

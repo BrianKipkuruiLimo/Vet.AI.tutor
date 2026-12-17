@@ -13,6 +13,7 @@ import streamlit as st
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from vet_ai_tutor.config import STAGING_LOG_FILES  # noqa: E402
 from vet_ai_tutor.devtools import catalog, jobs, status  # noqa: E402
 from vet_ai_tutor.devtools.paths import get_paths  # noqa: E402
 
@@ -26,8 +27,7 @@ def _summary(index_dir: str, catalog_path: str, drafts_path: str, staging_dir: s
         "chunks": status.index_stats(index_dir)["chunks"],
         "approved": len(catalog.read_json(catalog_path)),
         "drafts": len(catalog.read_json(drafts_path)),
-        "staged": len([f for f in staged if f not in ("harvest_log.json", "ingest_log.json",
-                                                      "ingested_hashes.json")]),
+        "staged": len([f for f in staged if f not in STAGING_LOG_FILES]),
     }
 
 

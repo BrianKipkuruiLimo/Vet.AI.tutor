@@ -4,6 +4,7 @@ import os
 import pandas as pd
 import streamlit as st
 
+from vet_ai_tutor.config import HARVEST_LOG_FILE, INGEST_LOG_FILE
 from vet_ai_tutor.devtools import catalog, status, ui
 from vet_ai_tutor.devtools.paths import get_paths
 from vet_ai_tutor.ingestion import staging
@@ -118,10 +119,10 @@ ui.job_panel("ingest_staged")
 with st.expander("Harvest and ingest logs", icon=":material/history:"):
     left, right = st.columns(2)
     with left:
-        harvests = status.recent_log(os.path.join(paths.staging, "harvest_log.json"))
+        harvests = status.recent_log(os.path.join(paths.staging, HARVEST_LOG_FILE))
         st.dataframe(pd.DataFrame(harvests, columns=["timestamp", "status", "species", "url"]),
                      hide_index=True, alt="Recent harvests")
     with right:
-        ingests = status.recent_log(os.path.join(paths.staging, "ingest_log.json"))
+        ingests = status.recent_log(os.path.join(paths.staging, INGEST_LOG_FILE))
         st.dataframe(pd.DataFrame(ingests, columns=["timestamp", "status", "file", "documents_created"]),
                      hide_index=True, alt="Recent ingestions")

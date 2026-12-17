@@ -18,9 +18,18 @@ sys.path.insert(0, str(ROOT))
 from vet_ai_tutor.config import (
     VECTOR_BACKEND, VECTOR_PATH, EMBEDDING_MODEL, LLM_MODEL, PATCH_PUBLIC_KEY_PATH, project_path,
 )
+from vet_ai_tutor.signing import validate_public_key, verify_faiss_index
 
 
 def build(output: str, model_store: str, ollama_installer: str):
+    public_key = Path(project_path(PATCH_PUBLIC_KEY_PATH))
+    if not public_key.is_file():
+        raise ValueError(
+            f"Trusted patch public key is missing: {public_key}. "
+            "Run scripts/generate_signing_key.py before building a release bundle."
+        )
+    validate_public_key(public_key)
+
     model_store = Path(model_store).expanduser().resolve()
     installer = Path(ollama_installer).expanduser().resolve()
     index = Path(project_path(VECTOR_PATH))
@@ -35,6 +44,8 @@ def build(output: str, model_store: str, ollama_installer: str):
         validate_index(index)
     elif not all((index / name).is_file() for name in ("index.faiss", "index.pkl")):
         raise ValueError("FAISS index is incomplete")
+    else:
+        verify_faiss_index(index, public_key)
 
     manifest_root = model_store / "manifests" / "registry.ollama.ai" / "library"
     missing_models = []
@@ -62,12 +73,7 @@ def build(output: str, model_store: str, ollama_installer: str):
                 shutil.copy2(src, dst)
         shutil.copytree(index, bundle / "data" / "knowledge_index")
         # Offline installs verify knowledge patches with the developer's public key.
-        public_key = Path(project_path(PATCH_PUBLIC_KEY_PATH))
-        if public_key.is_file():
-            shutil.copy2(public_key, bundle / "data" / "patch_signing_public.pem")
-        else:
-            print(f"WARNING: {public_key} not found; this bundle will refuse all knowledge patches. "
-                  "Run scripts/generate_signing_key.py first.")
+        shutil.copy2(public_key, bundle / "data" / "patch_signing_public.pem")
         shutil.copytree(model_store, bundle / "ollama-models")
         shutil.copy2(installer, bundle / f"ollama-installer{installer.suffix}")
         wheelhouse = bundle / "wheelhouse"

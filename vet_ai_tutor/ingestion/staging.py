@@ -14,7 +14,10 @@ import shutil
 from datetime import datetime, timezone
 from typing import Optional
 
-from vet_ai_tutor.config import CHUNK_OVERLAP, CHUNK_SIZE, STAGING_DIR as _STAGING_DIR, project_path
+from vet_ai_tutor.config import (
+    CHUNK_OVERLAP, CHUNK_SIZE, INGEST_LOG_FILE, INGESTED_HASHES_FILE,
+    STAGING_DIR as _STAGING_DIR, STAGING_LOG_FILES, project_path,
+)
 from vet_ai_tutor.ingestion.indexer import add_documents
 from vet_ai_tutor.ingestion.provenance import load_whitelist, validate_provenance
 
@@ -22,15 +25,25 @@ logger = logging.getLogger(__name__)
 
 STAGING_DIR = project_path(_STAGING_DIR)
 INGESTED_DIR = os.path.join(STAGING_DIR, "ingested")
-INGEST_LOG = os.path.join(STAGING_DIR, "ingest_log.json")
-INGESTED_HASHES = os.path.join(STAGING_DIR, "ingested_hashes.json")
-_LOG_FILES = ("harvest_log.json", "ingest_log.json", "ingested_hashes.json")
+INGEST_LOG = os.path.join(STAGING_DIR, INGEST_LOG_FILE)
+INGESTED_HASHES = os.path.join(STAGING_DIR, INGESTED_HASHES_FILE)
 
 # The topics we extract from structured data
 TOPICS = [
     "taxonomy", "biology", "development", "diseases",
     "nutrition", "behavior", "conservation", "veterinary_notes",
 ]
+
+
+def _content_hash(source_url: str, extracted: dict) -> str:
+    """Stable fingerprint of a source, used for ingest metadata and dedup."""
+    return hashlib.sha256(json.dumps(
+        {"url": source_url, "data": extracted}, sort_keys=True, ensure_ascii=False
+    ).encode("utf-8")).hexdigest()
+
+
+def _species_prefix(common_name: str, scientific_name: Optional[str]) -> str:
+    return f"{common_name} ({scientific_name})" if scientific_name else common_name
 
 
 def create_semantic_documents(staging_doc: dict, source_filename: str):
@@ -55,9 +68,7 @@ def create_semantic_documents(staging_doc: dict, source_filename: str):
         "journal": staging_doc.get("journal", ""),
         "publication_year": str(staging_doc.get("publication_year", "")),
     }
-    source_hash = hashlib.sha256(json.dumps(
-        {"url": source_url, "data": extracted}, sort_keys=True, ensure_ascii=False
-    ).encode("utf-8")).hexdigest()
+    source_hash = _content_hash(source_url, extracted)
 
     documents = []
     splitter = RecursiveCharacterTextSplitter(
@@ -90,9 +101,7 @@ def create_semantic_documents(staging_doc: dict, source_filename: str):
             continue
 
         # Prefix the content with species context for better retrieval
-        prefix = f"{common_name}"
-        if scientific_name:
-            prefix += f" ({scientific_name})"
+        prefix = _species_prefix(common_name, scientific_name)
         full_text = f"{prefix} — {topic.replace('_', ' ').title()}:\n{content}"
 
         # Split long topics into sub-chunks
@@ -111,9 +120,7 @@ def create_semantic_documents(staging_doc: dict, source_filename: str):
     # Also create a summary document for general questions
     summary = extracted.get("summary")
     if summary:
-        prefix = f"{common_name}"
-        if scientific_name:
-            prefix += f" ({scientific_name})"
+        prefix = _species_prefix(common_name, scientific_name)
         summary_text = f"{prefix} — Overview:\n{summary}"
         meta = {**base_meta, "topic": "summary", "common_name": common_name,
                 "scientific_name": scientific_name or "", "chunk_index": 0, "total_chunks": 1}
@@ -161,7 +168,7 @@ def list_staging_files(status_filter: Optional[str] = None, staging_dir: Optiona
     files = []
     for fp in sorted(glob.glob(os.path.join(staging_dir, "*.json"))):
         basename = os.path.basename(fp)
-        if basename in _LOG_FILES:
+        if basename in STAGING_LOG_FILES:
             continue
         try:
             with open(fp, encoding="utf-8") as f:
@@ -248,10 +255,7 @@ def ingest_file(filepath: str, embeddings, db) -> tuple:
 
     validate_record(staging_doc, filename)
 
-    digest = hashlib.sha256(json.dumps(
-        {"url": staging_doc["source_url"], "data": staging_doc.get("extracted_data", {})},
-        sort_keys=True, ensure_ascii=False,
-    ).encode("utf-8")).hexdigest()
+    digest = _content_hash(staging_doc["source_url"], staging_doc.get("extracted_data", {}))
     try:
         with open(INGESTED_HASHES, encoding="utf-8") as f:
             known_hashes = set(json.load(f))

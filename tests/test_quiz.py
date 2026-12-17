@@ -3,6 +3,7 @@ import importlib.util
 import json
 import random
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -155,6 +156,28 @@ def test_rebuild_keeps_quiz_bank(tmp_path):
     quiz.save_bank([entry()], str(target / quiz.BANK_FILE))
     build_index(chunks, DeterministicFakeEmbedding(size=8), str(target), str(tmp_path / "b"), progress=lambda _m: None)
     assert len(quiz.QuizBank(str(target / quiz.BANK_FILE))) == 1
+
+
+def test_published_bank_is_in_signed_faiss_release_patch(tmp_path, monkeypatch):
+    creator = load_script("create_data_patch")
+    from vet_ai_tutor.signing import generate_keypair, sign_faiss_index
+
+    source = tmp_path / "index"
+    source.mkdir()
+    (source / "index.faiss").write_bytes(b"faiss")
+    (source / "index.pkl").write_bytes(b"pickle")
+    quiz.save_bank([entry()], str(source / quiz.BANK_FILE))
+    private, public = tmp_path / "private.pem", tmp_path / "public.pem"
+    generate_keypair(private, public)
+    sign_faiss_index(source, private)
+    monkeypatch.setattr(creator, "VECTOR_BACKEND", "faiss")
+    monkeypatch.setattr(creator, "VECTOR_PATH", str(source))
+    monkeypatch.setattr(creator, "PATCH_PUBLIC_KEY_PATH", str(public))
+    monkeypatch.setattr(creator, "project_path", lambda path: str(path))
+
+    patch = creator.create_patch("quiz-release", str(tmp_path / "patches"), signing_key=private)
+    with zipfile.ZipFile(patch) as archive:
+        assert f"vectorstore/{quiz.BANK_FILE}" in archive.namelist()
 
 
 # ---------------------------------------------------------------------------

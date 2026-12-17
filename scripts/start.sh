@@ -52,6 +52,29 @@ fi
 read -r HOST PORT < <(python -c "from vet_ai_tutor.config import API_HOST, API_PORT; print(API_HOST, API_PORT)")
 URL="http://localhost:$PORT"
 
+EMAIL_PID=""
+if [ "$(python -c "from vet_ai_tutor.config import get_settings; print(get_settings().email_delivery)")" = "nodemailer" ]; then
+    if [ ! -d "email_service/node_modules" ]; then
+        echo "❌ Nodemailer dependencies are missing. Run: bash scripts/setup_email_service.sh"
+        exit 1
+    fi
+    echo "📧 Starting local Nodemailer sidecar..."
+    node email_service/server.js &
+    EMAIL_PID=$!
+    trap 'if [ -n "$EMAIL_PID" ]; then kill "$EMAIL_PID" 2>/dev/null || true; fi' EXIT
+    NODEMAILER_URL="$(python -c "from vet_ai_tutor.config import get_settings; print(get_settings().nodemailer_url.rstrip('/'))")"
+    for _ in $(seq 1 20); do
+        if curl -fs "$NODEMAILER_URL/health" >/dev/null 2>&1; then
+            break
+        fi
+        if ! kill -0 "$EMAIL_PID" 2>/dev/null; then
+            echo "❌ Nodemailer sidecar failed to start."
+            exit 1
+        fi
+        sleep 0.25
+    done
+fi
+
 # Fail fast, before loading any models, if another program already uses the port.
 if ! python - "$HOST" "$PORT" <<'PY'
 import socket, sys
@@ -88,4 +111,4 @@ fi
 echo ""
 echo "🚀 Starting the API on $URL (Ctrl+C to stop)..."
 echo ""
-exec python -m vet_ai_tutor.api
+python -m vet_ai_tutor.api

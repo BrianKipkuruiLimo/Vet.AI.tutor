@@ -49,8 +49,10 @@ class CachedEmbeddings(Embeddings):
             found = {}
             for i in range(0, len(hashes), 500):  # stay under SQLite's variable limit
                 batch = hashes[i:i + 500]
+                # Only placeholders are generated; actual hash values are bound.
                 rows = self._db.execute(
-                    f"SELECT hash, vector FROM vectors WHERE hash IN ({','.join('?' * len(batch))})", batch)
+                    f"SELECT hash, vector FROM vectors WHERE hash IN ({','.join('?' * len(batch))})",  # nosec B608
+                    batch)
                 found.update({h: array("f", blob).tolist() for h, blob in rows})
         missing = [i for i, h in enumerate(hashes) if h not in found]
         self.hits += len(texts) - len(missing)
