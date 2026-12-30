@@ -75,7 +75,7 @@ class Settings(BaseSettings):
         "auto", description="Apply the task prefixes the embedding model expects (rebuild after changing)")
 
     # --- LLM (defaults sized for a 2-core laptop CPU with no GPU) ------------
-    llm_model: str = Field("qwen2.5:0.5b", description="Ollama model that writes answers")
+    llm_model: str = Field("qwen3:1.7b", description="Ollama model that writes answers")
     ollama_base_url: str = Field(
         "",
         description="Base URL of the Ollama chat/embedding service "

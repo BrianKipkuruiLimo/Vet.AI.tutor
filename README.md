@@ -2,6 +2,21 @@
 
 Vet AI Tutor is an offline veterinary learning assistant. It uses retrieval-augmented generation (RAG): a local knowledge index supplies reviewed source passages to a local Ollama model, which answers only from those passages and cites them as `[S1]`, `[S2]`. The model is not fine-tuned on the ingested data, and nothing needs the internet at runtime.
 
+> **Study aid, not veterinary advice.** Answers come from student-shared lecture notes and can be incomplete or wrong. Check every answer against the cited source and a qualified veterinarian before acting on it. See [Disclaimer](#disclaimer).
+
+## Download and install (students)
+
+Download the zip for your system from the project's **Releases** page on GitHub, unzip it, then:
+
+| System | Install (once, needs internet) | Start (works offline) |
+|---|---|---|
+| Windows 10/11 | double-click `install.bat` | double-click `run.bat` or the *Vet AI Tutor* desktop shortcut |
+| Linux | `bash install.sh` | `bash run.sh` |
+
+The installer fetches Python packages, Ollama and the two AI models (about 2 GB in total). After that the tutor runs with no internet. Full steps, requirements and troubleshooting: [docs/OFFLINE_INSTALL.md](docs/OFFLINE_INSTALL.md).
+
+The rest of this README is for developers running from source.
+
 ## Hardware and model choice
 
 The defaults are tuned for a modest laptop CPU with no GPU. Reference machine:
@@ -12,7 +27,7 @@ The defaults are tuned for a modest laptop CPU with no GPU. Reference machine:
 | RAM | 16 GB (about 7 GB free while running) |
 | GPU | Intel HD 620 integrated, not used by Ollama |
 
-On that machine, with **`qwen3:1.7b`** (1.4 GB, the default before December 2026):
+On that machine, with the default **`qwen3:1.7b`** (1.4 GB):
 
 | Measurement | Result |
 |---|---|
@@ -23,12 +38,12 @@ On that machine, with **`qwen3:1.7b`** (1.4 GB, the default before December 2026
 
 The app turns off Qwen3's "thinking" mode, which would otherwise add hundreds of hidden tokens to every answer and make CPU replies several times slower.
 
-The default is now **`qwen2.5:0.5b`** (0.4 GB). On the same machine, with 5 retrieved passages, it gave a full answer in 16.6 s; `qwen3:1.7b` took 57.3 s. Its answer quality has not yet been checked against the golden question set, so run `scripts/benchmark.py` before relying on it.
+For very slow PCs there is a **fast mode**, `qwen2.5:0.5b` (0.4 GB). On the same machine, with 5 retrieved passages, it gave a full answer in 16.6 s where `qwen3:1.7b` took 57.3 s, but its answer quality has not been checked against the golden question set. Run `scripts/benchmark.py` before relying on it. To use it, `ollama pull qwen2.5:0.5b` and set `VET_LLM_MODEL=qwen2.5:0.5b` in `.env`.
 
 | Model | Size | When to use it |
 |---|---|---|
-| `qwen2.5:0.5b` (default) | 0.4 GB | Fastest on a 2-core CPU; answer quality still to be verified |
-| `qwen3:1.7b` | 1.4 GB | Stronger answers, about 3x slower; follows citation rules well |
+| `qwen3:1.7b` (default) | 1.4 GB | Good answers; follows citation rules well |
+| `qwen2.5:0.5b` (fast mode) | 0.4 GB | About 3x faster on a 2-core CPU; answer quality still to be verified |
 | `qwen3:4b` | 2.5 GB | Better answers at about half the speed; needs about 4 GB of free RAM |
 | `qwen3:0.6b` | 0.5 GB | Very old or low-RAM machines; weaker at sticking to the sources |
 
@@ -39,7 +54,7 @@ Switch models with `VET_LLM_MODEL`, for example `VET_LLM_MODEL=qwen3:4b python -
 ```bash
 bash scripts/setup_env.sh        # uses uv if installed, otherwise pip
 source .venv/bin/activate
-ollama pull qwen2.5:0.5b
+ollama pull qwen3:1.7b
 ollama pull nomic-embed-text
 python -m vet_ai_tutor.api
 ```
@@ -469,7 +484,7 @@ The settings you're most likely to change:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `VET_LLM_MODEL` | `qwen2.5:0.5b` | Ollama model for answers |
+| `VET_LLM_MODEL` | `qwen3:1.7b` | Ollama model for answers (`qwen2.5:0.5b` = fast mode for very slow PCs) |
 | `VET_LLM_NUM_CTX` / `VET_LLM_NUM_PREDICT` | `2048` / `200` | Context window and answer length (tokens) |
 | `VET_CONTEXT_TOKENS` | `240` | Passage tokens sent to the model; each passage is cut to the part matching the question (`0` sends whole passages) |
 | `VET_SEMANTIC_CACHE_THRESHOLD` | `0.95` | Reuse a checked answer for a reworded question at this similarity (`1` disables) |
@@ -511,3 +526,16 @@ question done in 43.2s | retrieval 0.43s (vector 0.43, bm25 0.00, fusion 0.00, r
 On the reference laptop almost all of the wait is **prompt processing**: the model reading the retrieved passages before it writes. Retrieval takes under half a second. To make answers faster, send less context, for example `VET_RETRIEVER_K=3` or smaller chunks, and confirm with the retrieval evaluation that quality holds.
 
 Every log line carries the request ID (also returned in the `X-Request-ID` header), so one question can be followed through the log. With `VET_LOG_FORMAT=json`, lines can be filtered with `jq`, for example `jq 'select(.event == "question") | .stages'`. `GET /dev/metrics` (admin token) returns the median, 95th percentile and maximum of each stage over the last 500 questions, plus the cache hit rate; `/health` includes the medians.
+
+## Disclaimer
+
+Vet AI Tutor is a study aid for veterinary students. It is not a veterinary
+diagnosis, treatment or prescribing tool and does not replace a qualified
+veterinarian. Its answers are generated by a small local AI model from
+student-shared lecture notes; they may be incomplete, out of date or wrong.
+Always check the cited source and consult a qualified veterinarian before
+acting on anything it says about a real animal.
+
+## Licence
+
+The code is released under the [MIT Licence](LICENSE), © 2026 Brian Kipkurui Limo.

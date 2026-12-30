@@ -134,17 +134,24 @@ rehearsal has completed and the elapsed restore time is recorded.
 - Cloud accounts are authenticated. Chat synchronization is a separate,
   explicit opt-in and remains off by default. Never expose a student's chat to
   instructors or administrators through classroom record views.
-- Proposed retention limits, pending institutional privacy approval:
-  conversation transcripts: 90 days; sync outbox events: 30 days after
-  successful delivery; security audit events: 365 days; encrypted backups:
-  35 days. Account and study records are deleted on a verified user request
-  unless a documented legal/institutional retention duty applies.
+- Retention limits (owner decision D7), enforced automatically by the API's
+  maintenance task (`vet_ai_tutor/accounts/maintenance.py`), which runs a
+  minute after start-up and then every `VET_MAINTENANCE_INTERVAL` seconds
+  (default daily): stored chat history 180 days (`VET_RETENTION_CHAT_DAYS`);
+  security audit events 365 days (`VET_RETENTION_AUDIT_DAYS`); sync outbox
+  events 30 days after the sync server acknowledged them
+  (`VET_RETENTION_OUTBOX_DAYS`). Expired sessions and single-use codes are
+  removed on the same run, and the database is compacted afterwards. Index
+  backups: the newest 3 are kept after each rebuild or patch (`VET_BACKUP_KEEP`);
+  a rebuild or patch larger than 2 GB or 100,000 chunks is refused
+  (`VET_MAX_INDEX_MB`, `VET_MAX_INDEX_CHUNKS`). Account and study records are
+  deleted on a verified user request unless a documented legal/institutional
+  retention duty applies.
 - Authenticated users can download their JSON records through `GET
   /account/export`; the response excludes password hashes, TOTP seeds, and
-  bearer tokens. The application provides deletion and chat-sync preference
-  controls, but does not yet automatically enforce all proposed expiry
-  periods. Do not represent these limits as enforced until scheduled cleanup,
-  backup expiry, and deletion verification are implemented and tested.
+  bearer tokens. Users can delete their chat history and turn chat sync on or
+  off. Backups an operator copies elsewhere (for example with
+  `scripts/backup_data.py`) are outside the app and must be expired by hand.
 - Obtain explicit institutional approval for the retention periods, consent
   wording, data-processing responsibilities, and incident notification policy
   before enrolling real students.

@@ -179,6 +179,11 @@
             line-height: 1.6;
         }
 
+        .welcome .welcome-disclaimer {
+            font-size: 0.8rem;
+            opacity: 0.85;
+        }
+
         .welcome-suggestions {
             display: flex;
             flex-wrap: wrap;
@@ -733,6 +738,7 @@
             <span class="welcome-icon">🐄</span>
             <h2>Welcome to Vet AI Tutor</h2>
             <p>Ask any veterinary question — answers come only from your reviewed local knowledge base, with sources.</p>
+            <p class="welcome-disclaimer">A study aid for veterinary students. Answers can be incomplete or wrong; always check the cited source and consult a qualified veterinarian before acting on anything about a real animal.</p>
             <div class="welcome-suggestions">
                 <button class="suggestion-chip" onclick="askQuestion(this.textContent)">What is milk fever in cattle?</button>
                 <button class="suggestion-chip" onclick="askQuestion(this.textContent)">How is mastitis diagnosed?</button>
@@ -753,7 +759,7 @@
             ></textarea>
             <button class="send-btn" id="sendBtn" title="Send">➤</button>
         </div>
-        <div class="input-hint">Press Enter to send · Shift+Enter for new line</div>
+        <div class="input-hint">Press Enter to send · Shift+Enter for new line · <span class="disclaimer" id="disclaimer">Study aid only, not veterinary advice: check the cited sources and a qualified vet.</span></div>
     </div>
 
     <!-- Account / authentication dialog -->

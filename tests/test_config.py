@@ -19,7 +19,7 @@ def load(env_file=None, **env):
 
 def test_defaults_match_constants():
     s = load()
-    assert s.llm_model == "qwen2.5:0.5b"
+    assert s.llm_model == "qwen3:1.7b"
     assert s.retriever_k == 5 and s.chunk_size == 600
     assert s.offline_only is True and s.use_reranker is False
     assert s.cors_origins == "http://localhost:8000,http://127.0.0.1:8000"

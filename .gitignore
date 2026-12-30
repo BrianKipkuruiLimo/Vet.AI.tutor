@@ -59,3 +59,9 @@ data/cache/
 # Local settings (may contain VET_ADMIN_TOKEN)
 .env
 data/jobs/
+
+# Per-install state: accounts DB, worker lock, sync device token (secret)
+data/state/
+
+# Patch-signing private key must never be committed (the public key is)
+*signing_key*.pem
